@@ -345,6 +345,30 @@ Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeSetCodecs(
 
 extern "C"
 JNIEXPORT void JNICALL
+Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeSetModel(
+        JNIEnv *env, jobject thiz, jlong handle, jstring model) {
+
+    server_ctx_t *ctx = (server_ctx_t *)(intptr_t)handle;
+    if (!ctx || !ctx->dnssd || !model) return;
+    const char *c = env->GetStringUTFChars(model, NULL);
+    if (c) {
+        android_dnssd_set_model(ctx->dnssd, c);
+        env->ReleaseStringUTFChars(model, c);
+    }
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeSetAlwaysAskPin(
+        JNIEnv *env, jobject thiz, jlong handle, jboolean alwaysAskPin) {
+
+    server_ctx_t *ctx = (server_ctx_t *)(intptr_t)handle;
+    if (!ctx) return;
+    ctx->cb_ctx.always_ask_pin = alwaysAskPin ? 1 : 0;
+}
+
+extern "C"
+JNIEXPORT void JNICALL
 Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeUpdatePlaybackInfo(
         JNIEnv *env, jobject thiz, jlong handle,
         jfloat position, jfloat duration, jfloat rate, jboolean readyToPlay) {

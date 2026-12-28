@@ -10,6 +10,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.util.Log
 import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -17,8 +18,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -28,7 +34,9 @@ import io.github.jqssun.airplay.ui.theme.AirPlayTheme
 import io.github.jqssun.airplay.viewmodel.LocalNetworkAccess
 import io.github.jqssun.airplay.viewmodel.MainViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
@@ -38,6 +46,9 @@ class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private var service: AirPlayService? = null
     val isInPip = mutableStateOf(false)
+    private val wakeIntent = MutableStateFlow(false)
+    private var hadConnection = false
+    private var closeOnDisconnectJob: Job? = null
     private val logCallback: (String) -> Unit = { viewModel.addLog(it) }
     private val pinCallback: (String?) -> Unit = { viewModel.showPin(it) }
 
@@ -64,6 +75,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        if (intent?.getBooleanExtra(EXTRA_WAKE, false) == true) {
+            wakeIntent.value = true
+            _applyWakeFlags(true)
+        }
 
         val missing = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !_granted(Manifest.permission.POST_NOTIFICATIONS)) {
@@ -95,8 +111,69 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var hadWakeConnection = false
+                combine(
+                    viewModel.pref(Prefs.WAKE_ON_CONNECT),
+                    viewModel.connectionCount,
+                    wakeIntent
+                ) { wakeOnConnect, conns, intentWake ->
+                    Triple(wakeOnConnect, conns, intentWake)
+                }.collect { (wakeOnConnect, conns, intentWake) ->
+                    if (conns > 0) {
+                        hadWakeConnection = true
+                        _applyWakeFlags(wakeOnConnect || intentWake)
+                    } else if (hadWakeConnection) {
+                        hadWakeConnection = false
+                        wakeIntent.value = false
+                        _applyWakeFlags(false)
+                    } else if (!intentWake) {
+                        _applyWakeFlags(false)
+                    }
+                }
+            }
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                combine(viewModel.pref(Prefs.CLOSE_ON_DISCONNECT), viewModel.connectionCount) { closeOnDisconnect, conns ->
+                    closeOnDisconnect to conns
+                }.collect { (closeOnDisconnect, conns) ->
+                    if (conns > 0) {
+                        hadConnection = true
+                        closeOnDisconnectJob?.cancel()
+                        closeOnDisconnectJob = null
+                    } else if (hadConnection && closeOnDisconnect) {
+                        if (closeOnDisconnectJob == null) {
+                            closeOnDisconnectJob = launch {
+                                try {
+                                    delay(CLOSE_ON_DISCONNECT_DEBOUNCE_MS)
+                                    val skip = isInPip.value ||
+                                        viewModel.videoPlaybackActive.value ||
+                                        viewModel.videoSessionPending.value ||
+                                        viewModel.pinCode.value != null
+                                    if (!skip && viewModel.connectionCount.value == 0 &&
+                                        viewModel.pref(Prefs.CLOSE_ON_DISCONNECT).value
+                                    ) {
+                                        hadConnection = false
+                                        moveTaskToBack(true)
+                                    }
+                                } finally {
+                                    closeOnDisconnectJob = null
+                                }
+                            }
+                        }
+                    } else {
+                        closeOnDisconnectJob?.cancel()
+                        closeOnDisconnectJob = null
+                    }
+                }
+            }
+        }
+
         // auto-enter pre-declared in pip params
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && _hasPip()) {
             lifecycleScope.launch {
                 repeatOnLifecycle(Lifecycle.State.STARTED) {
                     combine(
@@ -109,7 +186,18 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            AirPlayTheme {
+            val theme by viewModel.pref(Prefs.THEME).collectAsState()
+            val darkTheme = when (theme) {
+                Prefs.DARK -> true
+                Prefs.LIGHT -> false
+                else -> isSystemInDarkTheme()
+            }
+            LaunchedEffect(darkTheme) {
+                val controller = WindowInsetsControllerCompat(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !darkTheme
+            }
+            AirPlayTheme(darkTheme = darkTheme) {
                 MainScreen(
                     viewModel = viewModel,
                     isInPip = isInPip.value,
@@ -119,6 +207,27 @@ class MainActivity : ComponentActivity() {
                     onLocalNetwork = ::_requestLocalNetwork
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_WAKE, false)) {
+            wakeIntent.value = true
+            _applyWakeFlags(true)
+        }
+    }
+
+    private fun _applyWakeFlags(wake: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(wake)
+            setTurnScreenOn(wake)
+        } else {
+            @Suppress("DEPRECATION")
+            val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (wake) window.addFlags(flags) else window.clearFlags(flags)
         }
     }
 
@@ -167,9 +276,17 @@ class MainActivity : ComponentActivity() {
         _refreshForeground()
     }
 
+    private fun _hasPip(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
     fun enterPip() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        enterPictureInPictureMode(_pipParams())
+        if (!_hasPip()) return
+        try {
+            enterPictureInPictureMode(_pipParams())
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "enterPip failed", e)
+        }
     }
 
     private fun _pipParams(): PictureInPictureParams {
@@ -189,7 +306,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && _shouldAutoPip()) enterPip()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && _hasPip() && _shouldAutoPip()) enterPip()
     }
 
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
@@ -214,5 +331,12 @@ class MainActivity : ComponentActivity() {
         }
         unbindService(connection)
         super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "MainActivity"
+        // Matches AirPlayService.EXTRA_WAKE
+        private const val EXTRA_WAKE = "io.github.jqssun.airplay.EXTRA_WAKE"
+        private const val CLOSE_ON_DISCONNECT_DEBOUNCE_MS = 1_750L
     }
 }

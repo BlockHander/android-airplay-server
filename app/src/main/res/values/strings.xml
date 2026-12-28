@@ -69,6 +69,7 @@
 
     <!-- Dialogs -->
     <string name="dialog_pin_title">AirPlay PIN</string>
+    <string name="dialog_pin_desc">Enter this code on your device to connect.</string>
     <string name="btn_ok">OK</string>
 
     <!-- Logs screen -->
@@ -86,6 +87,11 @@
     <!-- Settings: Server -->
     <string name="setting_server_name">Server name</string>
     <string name="setting_server_port">Server port</string>
+    <string name="setting_device_type">Device type</string>
+    <string name="setting_device_type_tv_desc">Advertise as an Apple TV receiver with video and audio. Restart required.</string>
+    <string name="setting_device_type_speaker_desc">Advertise as an audio-only AirPlay speaker. Restart required.</string>
+    <string name="chip_device_tv">TV</string>
+    <string name="chip_device_speaker">Speaker</string>
     <string name="setting_auto_start">Start server automatically</string>
     <string name="setting_auto_start_desc">Start the AirPlay server when the app launches</string>
     <string name="setting_boot_auto_start">Start server at boot</string>
@@ -94,12 +100,24 @@
     <string name="setting_run_in_background_desc">Keep the server running after leaving the app</string>
 
     <!-- Settings: Connection -->
+    <string name="setting_own_mdns">Use built-in mDNS responder</string>
+    <string name="setting_own_mdns_desc">Bypass NsdManager (IPv4 only). Restart required.</string>
+    <string name="setting_own_mdns_usb_desc">Always enabled when USB only is active (IPv4 only).</string>
     <string name="setting_require_pin">Require PIN (Beta)</string>
     <string name="setting_require_pin_desc">Require 4-digit PIN for each new connection</string>
+    <string name="setting_always_ask_pin">Always ask PIN</string>
+    <string name="setting_always_ask_pin_desc">Require a new PIN on every connection instead of remembering paired senders. Restart required.</string>
     <string name="setting_allow_new_conn">Allow new connections</string>
     <string name="setting_allow_new_conn_desc">Drop current sender when a new one connects</string>
 
     <!-- Settings: Display -->
+    <string name="setting_theme">Theme</string>
+    <string name="setting_theme_system_desc">Follow system appearance</string>
+    <string name="setting_theme_light_desc">Always use light theme</string>
+    <string name="setting_theme_dark_desc">Always use dark theme</string>
+    <string name="chip_theme_system">System</string>
+    <string name="chip_theme_light">Light</string>
+    <string name="chip_theme_dark">Dark</string>
     <string name="setting_idle_preview">Idle screen preview</string>
     <string name="setting_idle_preview_desc">Show video surface while waiting for a connection</string>
     <string name="setting_auto_fullscreen">Enter fullscreen automatically</string>
@@ -119,6 +137,10 @@
     <string name="setting_launch_on_connect">Open this application on connect</string>
     <string name="setting_launch_on_connect_desc">Show the screen when a sender connects</string>
     <string name="setting_launch_on_connect_no_permission">Tap to grant Display over other apps permission</string>
+    <string name="setting_wake_on_connect">Wake screen on connect</string>
+    <string name="setting_wake_on_connect_desc">Turn the screen on and show over the lock screen when a sender connects</string>
+    <string name="setting_close_on_disconnect">Close on disconnect</string>
+    <string name="setting_close_on_disconnect_desc">Move the app to the background after the sender disconnects</string>
     <string name="setting_discovery">Discoverable over</string>
     <string name="setting_discovery_all_desc">Advertise on all usable interfaces. Uses NsdManager.</string>
     <string name="setting_discovery_usb_desc">Only advertise over USB tethering to enforce wired connection. Uses custom mDNS responder.</string>
@@ -143,6 +165,10 @@
     <string name="setting_h265_desc">Auto only uses H.265 decoders known to work</string>
     <string name="setting_enforce_sdr">MediaFormat.KEY_COLOR_TRANSFER</string>
     <string name="setting_enforce_sdr_desc">Tag video as limited SDR; disable to allow HDR sources to pass through</string>
+    <string name="setting_swap_chroma">Swap chroma channels (Cb/Cr)</string>
+    <string name="setting_swap_chroma_desc">Swap U and V color planes to fix mirroring color tint on devices such as Fire TV</string>
+    <string name="setting_direct_surface_render">Direct surface rendering</string>
+    <string name="setting_direct_surface_render_desc">Render decoded video directly to the surface to work around black mirroring screens. Restart required.</string>
     <string name="setting_sw_alac">Force software ALAC decoder</string>
     <string name="setting_sw_alac_desc">Always use software ALAC decoder instead of system decoder, may affect latency</string>
     <string name="setting_sw_aac">Force software AAC decoder</string>

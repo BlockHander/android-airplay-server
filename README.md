@@ -53,6 +53,41 @@ am start -n io.github.jqssun.airplay/.MainActivity
 am broadcast -n io.github.jqssun.airplay/.SettingsReceiver -a io.github.jqssun.airplay.LIST_SETTINGS
 ```
 
+## Troubleshooting
+
+### macOS screen mirroring capped at 8 Mbit/s (H.264)
+
+macOS enforces a sender-side screen mirroring bitrate cap (8 Mbit/s for H.264) that cannot be changed from this receiver. To raise it to 20 Mbit/s on macOS:
+
+```bash
+sudo defaults write /Library/Preferences/com.apple.coremedia wirelessdisplay_bitrate -int 20000000
+```
+
+To revert to the default:
+
+```bash
+sudo defaults delete /Library/Preferences/com.apple.coremedia wirelessdisplay_bitrate
+```
+
+Reconnect AirPlay (or reboot macOS) if the change does not take effect immediately. Higher bitrates require a fast, low-interference Wi-Fi or Ethernet link and may increase latency or cause stuttering on weak networks or hardware.
+
+### Background disconnects on TCL Android TV 11 (MT9221)
+
+TCL's FreezeManager can freeze the background AirPlay process on Android TV 11 (MT9221). As a workaround, allow auto-start and overlay permissions and turn off the freezer over ADB:
+
+```bash
+adb shell appops set io.github.jqssun.airplay APP_AUTO_START allow
+adb shell appops set io.github.jqssun.airplay SYSTEM_ALERT_WINDOW allow
+adb shell dumpsys activity freeze-switch freeze-off
+```
+
+> [!WARNING]
+> `adb shell dumpsys activity freeze-switch freeze-off` disables the freezer **globally** for the device (not just for this app). It may reset across reboots and can increase background power usage.
+
+### TikTok AirPlay handover shows a greyed-out placeholder
+
+This is a sender-side TikTok limitation: TikTok does not send a `/play` request and displays the same greyed-out placeholder even on real Apple TV receivers.
+
 ## Implementation
 
 This application uses the C-based [UxPlay](https://github.com/FDH2/UxPlay) library to implement the AirPlay/RAOP protocol, with a JNI bridge to the Android application layer. Audio can be decoded via MediaCodec or a software ALAC decoder, while mirroring video is decoded via MediaCodec and rendered to a SurfaceView. HLS sessions are served through a local playlist proxy.

@@ -54,6 +54,8 @@ fun <T> SharedPreferences.observe(read: SharedPreferences.() -> T): Flow<T> =
 object Prefs {
     const val NAME = "settings"
     const val AUTO = "auto"; const val ON = "on"; const val OFF = "off"
+    const val LIGHT = "light"; const val DARK = "dark"
+    const val TV = "tv"; const val SPEAKER = "speaker"
     const val PORTRAIT = "portrait"; const val LANDSCAPE = "landscape"
     const val FALLBACK_MAC_ADDRESS = "fallback_mac_address"
     val ADAPTIVE_PERCENTILES = intArrayOf(80, 85, 90, 95, 99)
@@ -79,6 +81,9 @@ object Prefs {
     val RUN_IN_BACKGROUND = bool("run_in_background", true)
     val H265 = tri("h265", restart = true)
     val ENFORCE_SDR = bool("enforce_sdr", true, restart = true)
+    val DIRECT_SURFACE_RENDER = bool("direct_surface_render", false, restart = true)
+    val SWAP_CHROMA = bool("swap_chroma", false, restart = true)
+    val THEME = str("theme", AUTO) { it in setOf(AUTO, LIGHT, DARK) }
     val KEY_ALLOW_FRAME_DROP = bool(MediaFormat.KEY_ALLOW_FRAME_DROP, true, restart = true)
     val KEY_PRIORITY = bool(MediaFormat.KEY_PRIORITY, true, restart = true)
     val LOW_LATENCY = bool("low_latency", false)
@@ -101,6 +106,7 @@ object Prefs {
     val MAX_FPS = int("max_fps", 60, 1..Int.MAX_VALUE, restart = true)
     val OVERSCANNED = bool("overscanned", false, restart = true)
     val REQUIRE_PIN = bool("require_pin", false, restart = true)
+    val ALWAYS_ASK_PIN = bool("always_ask_pin", false, restart = true)
     val ALLOW_NEW_CONN = bool("allow_new_conn", true, restart = true)
     val AUDIO_LATENCY_MS = int("audio_latency_ms", -1, -1..1000, restart = true)
     val DEBUG_ENABLED = bool("debug_enabled", false)
@@ -113,5 +119,9 @@ object Prefs {
     val ADVERTISE_MIRRORING = bool("advertise_mirroring", true, restart = true)
     val ADVERTISE_AUDIO = bool("advertise_audio", true, restart = true)
     val LAUNCH_ON_CONNECT = bool("launch_on_connect", true)
+    val WAKE_ON_CONNECT = bool("wake_on_connect", false)
+    val CLOSE_ON_DISCONNECT = bool("close_on_disconnect", false)
+    val DEVICE_TYPE = str("device_type", TV, restart = true) { it in setOf(TV, SPEAKER) }
     val USB_ONLY = bool("usb_only", false, restart = true)
+    val OWN_MDNS = bool("own_mdns", false, restart = true)
 }

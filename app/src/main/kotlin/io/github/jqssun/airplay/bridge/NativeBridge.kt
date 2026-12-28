@@ -25,6 +25,8 @@ object NativeBridge {
     external fun nativeSetPlist(handle: Long, key: String, value: Int)
     external fun nativeSetH265Enabled(handle: Long, enabled: Boolean)
     external fun nativeSetCodecs(handle: Long, alac: Boolean, aac: Boolean)
+    external fun nativeSetModel(handle: Long, model: String)
+    external fun nativeSetAlwaysAskPin(handle: Long, alwaysAskPin: Boolean)
     external fun nativeSetHlsEnabled(handle: Long, enabled: Boolean)
     external fun nativeSetLang(handle: Long, lang: String)
     external fun nativeSetFeature(handle: Long, bit: Int, enabled: Boolean)

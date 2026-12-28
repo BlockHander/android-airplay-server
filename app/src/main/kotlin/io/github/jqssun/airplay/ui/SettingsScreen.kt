@@ -40,6 +40,9 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val serverName by viewModel.pref(Prefs.SERVER_NAME).collectAsState()
     val h265 by viewModel.pref(Prefs.H265).collectAsState()
     val enforceSdr by viewModel.pref(Prefs.ENFORCE_SDR).collectAsState()
+    val directSurfaceRender by viewModel.pref(Prefs.DIRECT_SURFACE_RENDER).collectAsState()
+    val swapChroma by viewModel.pref(Prefs.SWAP_CHROMA).collectAsState()
+    val theme by viewModel.pref(Prefs.THEME).collectAsState()
     val alacEnabled by viewModel.pref(Prefs.ALAC_ENABLED).collectAsState()
     val aacEnabled by viewModel.pref(Prefs.AAC_ENABLED).collectAsState()
     val resolution by viewModel.pref(Prefs.RESOLUTION).collectAsState()
@@ -50,11 +53,16 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val advertiseMirroring by viewModel.pref(Prefs.ADVERTISE_MIRRORING).collectAsState()
     val advertiseAudio by viewModel.pref(Prefs.ADVERTISE_AUDIO).collectAsState()
     val launchOnConnect by viewModel.pref(Prefs.LAUNCH_ON_CONNECT).collectAsState()
+    val wakeOnConnect by viewModel.pref(Prefs.WAKE_ON_CONNECT).collectAsState()
+    val closeOnDisconnect by viewModel.pref(Prefs.CLOSE_ON_DISCONNECT).collectAsState()
+    val deviceType by viewModel.pref(Prefs.DEVICE_TYPE).collectAsState()
     val maxFps by viewModel.pref(Prefs.MAX_FPS).collectAsState()
     val overscanned by viewModel.pref(Prefs.OVERSCANNED).collectAsState()
     val requirePin by viewModel.pref(Prefs.REQUIRE_PIN).collectAsState()
+    val alwaysAskPin by viewModel.pref(Prefs.ALWAYS_ASK_PIN).collectAsState()
     val allowNewConn by viewModel.pref(Prefs.ALLOW_NEW_CONN).collectAsState()
     val usbOnly by viewModel.pref(Prefs.USB_ONLY).collectAsState()
+    val ownMdns by viewModel.pref(Prefs.OWN_MDNS).collectAsState()
     val autoStart by viewModel.pref(Prefs.AUTO_START).collectAsState()
     val bootAutoStart by viewModel.pref(Prefs.BOOT_AUTO_START).collectAsState()
     val runInBackground by viewModel.pref(Prefs.RUN_IN_BACKGROUND).collectAsState()
@@ -102,6 +110,20 @@ fun SettingsScreen(viewModel: MainViewModel) {
             range = Prefs.SERVER_PORT.range
         )
 
+        SettingSegmented(
+            title = stringResource(R.string.setting_device_type),
+            summary = stringResource(
+                if (deviceType == Prefs.SPEAKER) R.string.setting_device_type_speaker_desc
+                else R.string.setting_device_type_tv_desc
+            ),
+            value = deviceType,
+            options = listOf(
+                Prefs.TV to stringResource(R.string.chip_device_tv),
+                Prefs.SPEAKER to stringResource(R.string.chip_device_speaker),
+            ),
+            onValueChange = { viewModel.set(Prefs.DEVICE_TYPE, it) }
+        )
+
         SettingSwitch(
             title = stringResource(R.string.setting_boot_auto_start),
             description = stringResource(R.string.setting_boot_auto_start_desc),
@@ -130,10 +152,29 @@ fun SettingsScreen(viewModel: MainViewModel) {
         )
 
         SettingSwitch(
+            title = stringResource(R.string.setting_own_mdns),
+            description = stringResource(
+                if (usbOnly) R.string.setting_own_mdns_usb_desc
+                else R.string.setting_own_mdns_desc
+            ),
+            checked = ownMdns || usbOnly,
+            enabled = !usbOnly,
+            onCheckedChange = { viewModel.set(Prefs.OWN_MDNS, it) }
+        )
+
+        SettingSwitch(
             title = stringResource(R.string.setting_require_pin),
             description = stringResource(R.string.setting_require_pin_desc),
             checked = requirePin,
             onCheckedChange = { viewModel.set(Prefs.REQUIRE_PIN, it) }
+        )
+
+        SettingSwitch(
+            title = stringResource(R.string.setting_always_ask_pin),
+            description = stringResource(R.string.setting_always_ask_pin_desc),
+            checked = alwaysAskPin,
+            enabled = requirePin,
+            onCheckedChange = { viewModel.set(Prefs.ALWAYS_ASK_PIN, it) }
         )
 
         SettingSwitch(
@@ -178,7 +219,39 @@ fun SettingsScreen(viewModel: MainViewModel) {
             }
         )
 
+        SettingSwitch(
+            title = stringResource(R.string.setting_wake_on_connect),
+            description = stringResource(R.string.setting_wake_on_connect_desc),
+            checked = wakeOnConnect,
+            onCheckedChange = { viewModel.set(Prefs.WAKE_ON_CONNECT, it) }
+        )
+
+        SettingSwitch(
+            title = stringResource(R.string.setting_close_on_disconnect),
+            description = stringResource(R.string.setting_close_on_disconnect_desc),
+            checked = closeOnDisconnect,
+            onCheckedChange = { viewModel.set(Prefs.CLOSE_ON_DISCONNECT, it) }
+        )
+
         SectionHeader(stringResource(R.string.section_display))
+
+        SettingSegmented(
+            title = stringResource(R.string.setting_theme),
+            summary = stringResource(
+                when (theme) {
+                    Prefs.LIGHT -> R.string.setting_theme_light_desc
+                    Prefs.DARK -> R.string.setting_theme_dark_desc
+                    else -> R.string.setting_theme_system_desc
+                }
+            ),
+            value = theme,
+            options = listOf(
+                Prefs.AUTO to stringResource(R.string.chip_theme_system),
+                Prefs.LIGHT to stringResource(R.string.chip_theme_light),
+                Prefs.DARK to stringResource(R.string.chip_theme_dark),
+            ),
+            onValueChange = { viewModel.set(Prefs.THEME, it) }
+        )
 
         SettingSwitch(
             title = stringResource(R.string.setting_auto_fullscreen),
@@ -318,6 +391,20 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 description = stringResource(R.string.setting_enforce_sdr_desc),
                 checked = enforceSdr,
                 onCheckedChange = { viewModel.set(Prefs.ENFORCE_SDR, it) }
+            )
+
+            SettingSwitch(
+                title = stringResource(R.string.setting_swap_chroma),
+                description = stringResource(R.string.setting_swap_chroma_desc),
+                checked = swapChroma,
+                onCheckedChange = { viewModel.set(Prefs.SWAP_CHROMA, it) }
+            )
+
+            SettingSwitch(
+                title = stringResource(R.string.setting_direct_surface_render),
+                description = stringResource(R.string.setting_direct_surface_render_desc),
+                checked = directSurfaceRender,
+                onCheckedChange = { viewModel.set(Prefs.DIRECT_SURFACE_RENDER, it) }
             )
 
             SettingSwitch(
@@ -725,14 +812,32 @@ private fun SettingSwitch(
     title: String,
     description: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
     ListItem(
         modifier = Modifier
             .dpadFocus(RectangleShape)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
-        headlineContent = { Text(title) },
-        supportingContent = { Text(description) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = null) }
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            ),
+        headlineContent = {
+            Text(
+                text = title,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            )
+        },
+        supportingContent = {
+            Text(
+                text = description,
+                color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            )
+        },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) }
     )
 }

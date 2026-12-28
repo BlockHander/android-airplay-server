@@ -42,6 +42,7 @@ struct dnssd_s {
     unsigned char pin_pw;
 
     char codec_cn[16]; /* dynamic "cn" value, e.g. "0,1,2,3" */
+    char model[64];
 
     char raop_servname[MAX_SERVNAME];
 };
@@ -81,6 +82,8 @@ dnssd_init(const char *name, int name_len, const char *hw_addr, int hw_addr_len,
     dnssd->features2 = (uint32_t) strtoul(FEATURES_2, NULL, 16);
     dnssd->pin_pw = pin_pw;
     strncpy(dnssd->codec_cn, RAOP_CN, sizeof(dnssd->codec_cn) - 1);
+    strncpy(dnssd->model, GLOBAL_MODEL, sizeof(dnssd->model) - 1);
+    dnssd->model[sizeof(dnssd->model) - 1] = '\0';
     return dnssd;
 }
 
@@ -111,7 +114,7 @@ dnssd_register_raop(dnssd_t *dnssd, unsigned short port)
     _txt_set(rec, "et", RAOP_ET);
     _txt_set(rec, "vv", RAOP_VV);
     _txt_set(rec, "ft", features);
-    _txt_set(rec, "am", GLOBAL_MODEL);
+    _txt_set(rec, "am", dnssd->model[0] ? dnssd->model : GLOBAL_MODEL);
     _txt_set(rec, "md", RAOP_MD);
     _txt_set(rec, "rhd", RAOP_RHD);
 
@@ -182,7 +185,7 @@ dnssd_register_airplay(dnssd_t *dnssd, unsigned short port)
         break;
     }
     _txt_set(rec, "flags", "0x4");
-    _txt_set(rec, "model", GLOBAL_MODEL);
+    _txt_set(rec, "model", dnssd->model[0] ? dnssd->model : GLOBAL_MODEL);
     if (dnssd->pk) {
         _txt_set(rec, "pk", dnssd->pk);
     }
@@ -273,6 +276,12 @@ void android_dnssd_set_codecs(dnssd_t *dnssd, int alac, int aac) {
     if (alac) pos += snprintf(buf + pos, sizeof(buf) - pos, ",1");
     if (aac) pos += snprintf(buf + pos, sizeof(buf) - pos, ",2,3");
     strncpy(dnssd->codec_cn, buf, sizeof(dnssd->codec_cn) - 1);
+}
+
+void android_dnssd_set_model(dnssd_t *dnssd, const char *model) {
+    if (!dnssd || !model || !model[0]) return;
+    strncpy(dnssd->model, model, sizeof(dnssd->model) - 1);
+    dnssd->model[sizeof(dnssd->model) - 1] = '\0';
 }
 
 const char *android_dnssd_get_raop_servname(dnssd_t *dnssd) {

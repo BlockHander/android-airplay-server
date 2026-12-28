@@ -1,0 +1,97 @@
+Subject: [PATCH] Fix HLS language FORTIFY strncpy abort and set_language_code null-deref
+
+Fixes #106:
+- Guard set_language_code() against NULL airplay_video, NULL language_code, or
+  zero length, and copy with memcpy() + explicit NUL terminator instead of
+  strncpy().
+- Widen language_t.code from char[6] to char[36] to fit BCP-47 language tags
+  (e.g. zh-Hans, es-419) without truncation or FORTIFY abort.
+- Replace unbounded strncpy() in master_playlist_process_language() with a
+  bounds-checked memcpy() + explicit NUL terminator.
+- Allocate new_language_code using strlen(code) + 1 instead of strlen(name) + 1
+  in select_master_playlist_language() to prevent a heap buffer overflow when
+  code is longer than name.
+- Check airplay_video != NULL before calling set_language_code() and
+  set_language_name() in MediaSelectionOptions handling (lib/http_handlers.h).
+
+diff --git a/lib/airplay_video.c b/lib/airplay_video.c
+--- a/lib/airplay_video.c
++++ b/lib/airplay_video.c
+@@ -238,14 +238,17 @@
+ void set_language_code(airplay_video_t *airplay_video, const char *language_code, size_t len) {
+-    assert(language_code && len );
++    if (!airplay_video || !language_code || !len) {
++        return;
++    }
+     char *str = (char *) calloc(len + 1, sizeof(char));
+     if (!str) {
+         printf("Memory allocation failed (str)\n");
+         exit(1);
+     }
+-    strncpy(str, language_code, len);
++    memcpy(str, language_code, len);
++    str[len] = '\0';
+     if (airplay_video->language_code) {
+         free(airplay_video->language_code);
+     }
+     airplay_video->language_code = str;
+     str = NULL;
+ }
+@@ -329,7 +332,7 @@
+ typedef struct language_s {
+     const char *start;
+     int len;
+     bool is_default;
+-    char code[6];
++    char code[36];
+     char *name;
+ } language_t;
+@@ -396,9 +399,16 @@
+         if (!(ptr = strchr(ptr,'"'))) {
+             break;
+         }
+         if (!(end = strchr(++ptr,'"'))) {
+             break;
+         }
+-        strncpy(languages[i].code, ptr, end - ptr);
++        size_t code_len = (end >= ptr) ? (size_t) (end - ptr) : 0;
++        if (code_len >= sizeof(languages[i].code)) {
++            code_len = sizeof(languages[i].code) - 1;
++        }
++        if (code_len > 0) {
++            memcpy(languages[i].code, ptr, code_len);
++        }
++        languages[i].code[code_len] = '\0';
+         if (!(ptr = strchr(ptr,'\n'))) {
+             break;
+@@ -512,14 +522,14 @@
+     /* update stored language code, name if changed */
+     if (name != language_name) {   /* compare addresses */
+         size_t len = strlen(name);
++        size_t code_len = strlen(code);
+         char *new_language_name = (char *) calloc(len + 1, sizeof(char));
+-        char *new_language_code = (char *) calloc(len + 1, sizeof(char));
++        char *new_language_code = (char *) calloc(code_len + 1, sizeof(char));
+         if (!new_language_name || !new_language_code) {
+             printf("Memory allocation failure (new_language_name/code\n");
+             exit (1);
+         }
+         memcpy(new_language_name, name, len);
+         set_language_name(airplay_video, new_language_name, len);
+-        len = strlen(code);
+-        memcpy(new_language_code, code, len);
+-        set_language_code(airplay_video, new_language_code, len);
++        memcpy(new_language_code, code, code_len);
++        set_language_code(airplay_video, new_language_code, code_len);
+diff --git a/lib/http_handlers.h b/lib/http_handlers.h
+--- a/lib/http_handlers.h
++++ b/lib/http_handlers.h
+@@ -252,7 +252,7 @@
+         plist_free (req_root_node);
+-        if (language_code && language_name) {
++        if (airplay_video && language_code && language_name) {
+             set_language_code(airplay_video, language_code, strlen(language_code));
+             set_language_name(airplay_video, language_name, strlen(language_name));
+             logger_log(raop->logger, LOGGER_INFO, "stored language from MediaSelectionOptions: %s \"%s\"",
+                        get_language_code(airplay_video), get_language_name(airplay_video));
+         }
