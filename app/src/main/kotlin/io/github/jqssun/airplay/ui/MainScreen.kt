@@ -1140,6 +1140,12 @@ private fun debugOverlaySections(context: Context, info: DebugInfo): List<DebugS
 
     buildList {
         if (info.audioCodec.isNotEmpty()) add(context.getString(R.string.debug_audio, info.audioCodec, info.serverVolume, info.clientVolume))
+        if ((info.audioCodec.isNotEmpty() || info.audio != null) && info.audioSampleRate > 0) {
+            add("Rate: ${formatSampleRate(info.audioSampleRate)}")
+        }
+        if (info.audioDspSummary.isNotBlank()) {
+            add("DSP: ${info.audioDspSummary}")
+        }
         info.audio?.let { a ->
             add(context.getString(R.string.debug_audio_buffer, a.backlogMs, a.tunedCushionMs))
             add(context.getString(R.string.debug_audio_glitch, a.trims, a.drops, a.silences, a.underruns, a.xrun))
@@ -1148,6 +1154,11 @@ private fun debugOverlaySections(context: Context, info: DebugInfo): List<DebugS
     }.takeIf { it.isNotEmpty() }?.let { add(DebugSection(context.getString(R.string.debug_section_audio), it)) }
 
     add(DebugSection(context.getString(R.string.debug_section_network), listOf(context.getString(R.string.debug_clients, info.connections))))
+}
+
+private fun formatSampleRate(sampleRateHz: Int): String = when {
+    sampleRateHz % 1000 == 0 -> "${sampleRateHz / 1000} kHz"
+    else -> "%.1f kHz".format(java.util.Locale.US, sampleRateHz / 1000.0)
 }
 
 // "mean/max ms held=N", or "held=N" before first latency window lands

@@ -56,7 +56,11 @@ object Prefs {
     const val AUTO = "auto"; const val ON = "on"; const val OFF = "off"
     const val LIGHT = "light"; const val DARK = "dark"
     const val TV = "tv"; const val SPEAKER = "speaker"
+    const val ENGINE_LEGACY_UXPLAY = "legacy_uxplay"
+    const val ENGINE_AP2_HOMEKIT = "ap2_homekit"
     const val PORTRAIT = "portrait"; const val LANDSCAPE = "landscape"
+    const val CH_STEREO = "stereo"; const val CH_MONO = "mono"
+    const val CH_LEFT = "left"; const val CH_RIGHT = "right"
     const val FALLBACK_MAC_ADDRESS = "fallback_mac_address"
     val ADAPTIVE_PERCENTILES = intArrayOf(80, 85, 90, 95, 99)
     private val SIZE = Regex("[1-9]\\d{0,4}x[1-9]\\d{0,4}")
@@ -124,4 +128,34 @@ object Prefs {
     val DEVICE_TYPE = str("device_type", TV, restart = true) { it in setOf(TV, SPEAKER) }
     val USB_ONLY = bool("usb_only", false, restart = true)
     val OWN_MDNS = bool("own_mdns", false, restart = true)
+
+    // Audio DSP (inspired by airplay-esp32)
+    val AUDIO_CHANNEL_MODE = str("audio_channel_mode", CH_STEREO) { it in setOf(CH_STEREO, CH_MONO, CH_LEFT, CH_RIGHT) }
+    val AUDIO_MUTE_LEFT = bool("audio_mute_left", false)
+    val AUDIO_MUTE_RIGHT = bool("audio_mute_right", false)
+    val AUDIO_INVERT_LEFT = bool("audio_invert_left", false)
+    val AUDIO_INVERT_RIGHT = bool("audio_invert_right", false)
+    val AUDIO_DELAY_LEFT_US = int("audio_delay_left_us", 0, 0..2000)
+    val AUDIO_DELAY_RIGHT_US = int("audio_delay_right_us", 0, 0..2000)
+    val AUDIO_LOUDNESS_ENABLED = bool("audio_loudness_enabled", false)
+    val AUDIO_LOUDNESS_REF_DB = int("audio_loudness_ref_db", 0, 0..20)
+    val AUDIO_EQ_ENABLED = bool("audio_eq_enabled", false)
+    val AUDIO_EQ_PREAMP_DB = int("audio_eq_preamp_db", 0, -24..0)
+    val AUDIO_EQ_BANDS = str("audio_eq_bands", "")
+    val AUDIO_XOVER_ENABLED = bool("audio_xover_enabled", false)
+    val AUDIO_XOVER_HZ = int("audio_xover_hz", 2500, 800..8000)
+    val AUDIO_XOVER_SLOPE_DB = int("audio_xover_slope_db", 24, 12..48)
+    val AUDIO_XOVER_TWEETER = str("audio_xover_tweeter", CH_RIGHT) { it in setOf(CH_LEFT, CH_RIGHT) }
+
+    // Embedded HTTP control & EQ web UI (inspired by airplay-esp32)
+    val WEB_UI_ENABLED = bool("web_ui_enabled", false)
+    val WEB_UI_PORT = int("web_ui_port", 8080, 1024..65535)
+
+    // AirPlay receiver engine selection: Legacy (UxPlay) vs AirPlay 2 / HomeKit (Beta)
+    val AIRPLAY_ENGINE = str("airplay_engine", ENGINE_LEGACY_UXPLAY, restart = true) {
+        it in setOf(ENGINE_LEGACY_UXPLAY, ENGINE_AP2_HOMEKIT)
+    }
+    val HOMEKIT_SETUP_PIN = str("homekit_setup_pin", "031-45-154") {
+        it.filter(Char::isDigit).length == 8
+    }
 }

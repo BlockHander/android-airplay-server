@@ -167,6 +167,8 @@ static void _audio_set_volume(void *cls, float volume) {
 
 static void _audio_get_format(void *cls, unsigned char *ct, unsigned short *spf,
                                bool *usingScreen, bool *isMedia, uint64_t *audioFormat) {
+    /* UxPlay's raop_callbacks_t.audio_get_format only exposes ct/spf/usingScreen/isMedia/audioFormat
+       (and audio_decode_struct has no sample-rate field), so keep the 44100 Hz default here. */
     android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
     JNIEnv *env = _get_env(ctx);
     if (!env) return;

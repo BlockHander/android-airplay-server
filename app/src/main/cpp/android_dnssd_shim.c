@@ -11,6 +11,7 @@
 #include "dnssdint.h"
 #include "global.h"
 #include "utils.h"
+#include "ap2_hap_service.h"
 
 #define MAX_SERVNAME 256
 #define MAX_TXT_ENTRIES 32
@@ -43,6 +44,12 @@ struct dnssd_s {
 
     char codec_cn[16]; /* dynamic "cn" value, e.g. "0,1,2,3" */
     char model[64];
+
+    int homekit_enabled;
+    char hk_pi[64];
+    char hk_manufacturer[64];
+    char hk_serial[64];
+    char hk_firmware[32];
 
     char raop_servname[MAX_SERVNAME];
 };
@@ -103,7 +110,11 @@ dnssd_register_raop(dnssd_t *dnssd, unsigned short port)
     char features[22] = {0};
     assert(dnssd);
 
-    snprintf(features, sizeof(features), "0x%X,0x%X", dnssd->features1, dnssd->features2);
+    if (dnssd->homekit_enabled) {
+        snprintf(features, sizeof(features), "0x%X,0x%X", 0x401D4A00U, 0x1C340U);
+    } else {
+        snprintf(features, sizeof(features), "0x%X,0x%X", dnssd->features1, dnssd->features2);
+    }
 
     txt_record_t *rec = &dnssd->raop_record;
     rec->count = 0;
@@ -118,7 +129,10 @@ dnssd_register_raop(dnssd_t *dnssd, unsigned short port)
     _txt_set(rec, "md", RAOP_MD);
     _txt_set(rec, "rhd", RAOP_RHD);
 
-    switch (dnssd->pin_pw) {
+    if (dnssd->homekit_enabled) {
+        _txt_set(rec, "pw", "false");
+        _txt_set(rec, "sf", ap2_hap_service_has_admin() ? "0x404" : "0x4");
+    } else switch (dnssd->pin_pw) {
     case 2:
     case 3:
         _txt_set(rec, "pw", "true");
@@ -139,9 +153,12 @@ dnssd_register_raop(dnssd_t *dnssd, unsigned short port)
     _txt_set(rec, "sv", RAOP_SV);
     _txt_set(rec, "tp", RAOP_TP);
     _txt_set(rec, "txtvers", RAOP_TXTVERS);
-    _txt_set(rec, "vs", RAOP_VS);
+    _txt_set(rec, "vs", dnssd->homekit_enabled ? "366.0" : RAOP_VS);
     _txt_set(rec, "vn", RAOP_VN);
-    if (dnssd->pk) {
+    char hk_pk[65] = {0};
+    if (dnssd->homekit_enabled && ap2_hap_service_get_pk_hex(hk_pk)) {
+        _txt_set(rec, "pk", hk_pk);
+    } else if (dnssd->pk) {
         _txt_set(rec, "pk", dnssd->pk);
     }
 
@@ -162,9 +179,18 @@ dnssd_register_airplay(dnssd_t *dnssd, unsigned short port)
     char features[22] = {0};
     assert(dnssd);
 
-    snprintf(features, sizeof(features), "0x%X,0x%X", dnssd->features1, dnssd->features2);
+    if (dnssd->homekit_enabled) {
+        snprintf(features, sizeof(features), "0x%X,0x%X", 0x401D4A00U, 0x1C340U);
+    } else {
+        snprintf(features, sizeof(features), "0x%X,0x%X", dnssd->features1, dnssd->features2);
+    }
 
-    if (utils_hwaddr_airplay(device_id, sizeof(device_id), dnssd->hw_addr, dnssd->hw_addr_len) < 0) {
+    if (dnssd->homekit_enabled && dnssd->hw_addr_len == 6) {
+        snprintf(device_id, sizeof(device_id), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 (unsigned char)dnssd->hw_addr[0], (unsigned char)dnssd->hw_addr[1],
+                 (unsigned char)dnssd->hw_addr[2], (unsigned char)dnssd->hw_addr[3],
+                 (unsigned char)dnssd->hw_addr[4], (unsigned char)dnssd->hw_addr[5]);
+    } else if (utils_hwaddr_airplay(device_id, sizeof(device_id), dnssd->hw_addr, dnssd->hw_addr_len) < 0) {
         return -1;
     }
 
@@ -174,24 +200,44 @@ dnssd_register_airplay(dnssd_t *dnssd, unsigned short port)
     _txt_set(rec, "deviceid", device_id);
     _txt_set(rec, "features", features);
 
-    switch (dnssd->pin_pw) {
-    case 1:
-    case 2:
-    case 3:
-        _txt_set(rec, "pw", "true");
-        break;
-    default:
-        _txt_set(rec, "pw", "false");
-        break;
+    if (dnssd->homekit_enabled) {
+        _txt_set(rec, "flags", ap2_hap_service_has_admin() ? "0x404" : "0x4");
+    } else {
+        switch (dnssd->pin_pw) {
+        case 1:
+        case 2:
+        case 3:
+            _txt_set(rec, "pw", "true");
+            break;
+        default:
+            _txt_set(rec, "pw", "false");
+            break;
+        }
+        _txt_set(rec, "flags", "0x4");
     }
-    _txt_set(rec, "flags", "0x4");
     _txt_set(rec, "model", dnssd->model[0] ? dnssd->model : GLOBAL_MODEL);
-    if (dnssd->pk) {
+    char hk_pk[65] = {0};
+    if (dnssd->homekit_enabled && ap2_hap_service_get_pk_hex(hk_pk)) {
+        _txt_set(rec, "pk", hk_pk);
+    } else if (dnssd->pk) {
         _txt_set(rec, "pk", dnssd->pk);
     }
-    _txt_set(rec, "pi", AIRPLAY_PI);
-    _txt_set(rec, "srcvers", AIRPLAY_SRCVERS);
+    _txt_set(rec, "pi", (dnssd->homekit_enabled && dnssd->hk_pi[0]) ? dnssd->hk_pi : AIRPLAY_PI);
+    _txt_set(rec, "srcvers", dnssd->homekit_enabled ? "366.0" : AIRPLAY_SRCVERS);
     _txt_set(rec, "vv", AIRPLAY_VV);
+    if (dnssd->homekit_enabled) {
+        const char *gid = dnssd->hk_pi[0] ? dnssd->hk_pi : device_id;
+        _txt_set(rec, "acl", "0");
+        _txt_set(rec, "gid", gid);
+        _txt_set(rec, "igl", "0");
+        _txt_set(rec, "isGroupLeader", "0");
+        _txt_set(rec, "gcgl", "0");
+        _txt_set(rec, "rsf", "0x0");
+        _txt_set(rec, "manufacturer", dnssd->hk_manufacturer[0] ? dnssd->hk_manufacturer : "AirPlay Android");
+        _txt_set(rec, "serialNumber", dnssd->hk_serial[0] ? dnssd->hk_serial : device_id);
+        _txt_set(rec, "fv", dnssd->hk_firmware[0] ? dnssd->hk_firmware : "1.0.0");
+        _txt_set(rec, "protovers", "1.1");
+    }
     return 0;
 }
 
@@ -282,6 +328,31 @@ void android_dnssd_set_model(dnssd_t *dnssd, const char *model) {
     if (!dnssd || !model || !model[0]) return;
     strncpy(dnssd->model, model, sizeof(dnssd->model) - 1);
     dnssd->model[sizeof(dnssd->model) - 1] = '\0';
+}
+
+void android_dnssd_set_homekit(dnssd_t *dnssd, int enabled,
+                               const char *pairing_id,
+                               const char *manufacturer,
+                               const char *serial,
+                               const char *firmware) {
+    if (!dnssd) return;
+    dnssd->homekit_enabled = enabled ? 1 : 0;
+    if (pairing_id) {
+        strncpy(dnssd->hk_pi, pairing_id, sizeof(dnssd->hk_pi) - 1);
+        dnssd->hk_pi[sizeof(dnssd->hk_pi) - 1] = '\0';
+    }
+    if (manufacturer) {
+        strncpy(dnssd->hk_manufacturer, manufacturer, sizeof(dnssd->hk_manufacturer) - 1);
+        dnssd->hk_manufacturer[sizeof(dnssd->hk_manufacturer) - 1] = '\0';
+    }
+    if (serial) {
+        strncpy(dnssd->hk_serial, serial, sizeof(dnssd->hk_serial) - 1);
+        dnssd->hk_serial[sizeof(dnssd->hk_serial) - 1] = '\0';
+    }
+    if (firmware) {
+        strncpy(dnssd->hk_firmware, firmware, sizeof(dnssd->hk_firmware) - 1);
+        dnssd->hk_firmware[sizeof(dnssd->hk_firmware) - 1] = '\0';
+    }
 }
 
 const char *android_dnssd_get_raop_servname(dnssd_t *dnssd) {

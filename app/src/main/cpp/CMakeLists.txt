@@ -120,6 +120,13 @@ set(BRIDGE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/android_raop_callbacks.c
     ${CMAKE_CURRENT_SOURCE_DIR}/native_bridge.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/audio_engine.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/audio_dsp.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/ap2_hap_tlv8.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/ap2_hap_crypto.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/ap2_hap_srp.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/ap2_hap_session.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/ap2_hap_service.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/ap2_buffered_rx.cpp
 )
 
 # ---------- Final shared library ----------

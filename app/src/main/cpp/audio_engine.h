@@ -30,8 +30,27 @@ bool audio_engine_configure(AudioEngine *engine, int cushionMs, int percentilePc
 /* sender volume as linear output gain, 1 = unity */
 void audio_engine_set_client_gain(AudioEngine *engine, float gain);
 
+/* configure real-time DSP (routing, mute, polarity, delay, loudness, EQ, bi-amp crossover) */
+void audio_engine_configure_dsp(AudioEngine *engine, int channelMode,
+                                bool muteLeft, bool muteRight,
+                                bool invertLeft, bool invertRight,
+                                int delayLeftUs, int delayRightUs,
+                                bool loudnessEnabled, int loudnessRefDb,
+                                bool eqEnabled, int eqPreampDb, const char *eqBands,
+                                bool xoverEnabled, int xoverHz, int xoverSlopeDb,
+                                bool xoverTweeterRight);
+
 /* sender is switching audio formats */
 void audio_engine_on_format(AudioEngine *engine, int ct, int spf);
+
+/* active audio pipeline sample rate in Hz (44100 or 48000); 0 if engine is NULL */
+int audio_engine_get_sample_rate(AudioEngine *engine);
+
+/* current ISO 226 loudness attenuation being compensated in dB; 0 if engine is NULL */
+float audio_engine_get_loudness_correction_db(AudioEngine *engine);
+
+/* switch audio pipeline sample rate (only 44100 or 48000 accepted); returns false otherwise */
+bool audio_engine_set_sample_rate(AudioEngine *engine, int sampleRate);
 
 /* begin or resume playout; false if stream fails to open; idempotent */
 bool audio_engine_start(AudioEngine *engine);

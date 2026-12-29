@@ -18,6 +18,7 @@ extern "C" {
 }
 
 #include "audio_engine.h"
+#include "ap2_hap_service.h"
 #include "log_sink.h"
 
 #define TAG "AirPlayNative"
@@ -112,6 +113,7 @@ Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeInit(
     ctx->log->bind(env, callback);
 
     ctx->cb_ctx.audio_engine = audio_engine_create(ctx->log, 44100, 2);
+    ap2_hap_service_set_audio_engine(ctx->cb_ctx.audio_engine);
 
     return (jlong)(intptr_t)ctx;
 }
@@ -175,6 +177,7 @@ Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeDestroy(
         ctx->raop = NULL;
     }
     // engine teardown safe: raop_destroy() already ran, no decode() calls in flight
+    ap2_hap_service_set_audio_engine(NULL);
     AudioEngine *engine = ctx->cb_ctx.audio_engine;
     ctx->cb_ctx.audio_engine = NULL;
     if (engine) audio_engine_destroy(engine);
@@ -359,6 +362,82 @@ Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeSetModel(
 
 extern "C"
 JNIEXPORT void JNICALL
+Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeSetHomeKitMode(
+        JNIEnv *env, jobject thiz, jlong handle, jboolean enabled,
+        jstring pairingId, jstring manufacturer, jstring serial, jstring firmware) {
+
+    server_ctx_t *ctx = (server_ctx_t *)(intptr_t)handle;
+    if (!ctx || !ctx->dnssd) return;
+    const char *pi_c = pairingId ? env->GetStringUTFChars(pairingId, NULL) : NULL;
+    const char *mf_c = manufacturer ? env->GetStringUTFChars(manufacturer, NULL) : NULL;
+    const char *sn_c = serial ? env->GetStringUTFChars(serial, NULL) : NULL;
+    const char *fv_c = firmware ? env->GetStringUTFChars(firmware, NULL) : NULL;
+    android_dnssd_set_homekit(ctx->dnssd, enabled ? 1 : 0, pi_c, mf_c, sn_c, fv_c);
+    if (pairingId && pi_c) env->ReleaseStringUTFChars(pairingId, pi_c);
+    if (manufacturer && mf_c) env->ReleaseStringUTFChars(manufacturer, mf_c);
+    if (serial && sn_c) env->ReleaseStringUTFChars(serial, sn_c);
+    if (firmware && fv_c) env->ReleaseStringUTFChars(firmware, fv_c);
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeConfigureHomeKitHap(
+        JNIEnv *env, jobject thiz, jboolean enabled,
+        jbyteArray identitySeed, jstring pairingId, jstring setupCode,
+        jstring deviceName, jstring deviceId, jstring manufacturer,
+        jstring serial, jstring firmware, jboolean hasAdmin) {
+    if (!enabled) {
+        ap2_hap_service_configure(false, NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false);
+        return;
+    }
+    uint8_t seed[32];
+    size_t seed_len = 0;
+    if (identitySeed && env->GetArrayLength(identitySeed) == 32) {
+        env->GetByteArrayRegion(identitySeed, 0, 32, (jbyte *)seed);
+        seed_len = 32;
+    }
+    const char *pi_c = pairingId ? env->GetStringUTFChars(pairingId, NULL) : NULL;
+    const char *pin_c = setupCode ? env->GetStringUTFChars(setupCode, NULL) : NULL;
+    const char *nm_c = deviceName ? env->GetStringUTFChars(deviceName, NULL) : NULL;
+    const char *id_c = deviceId ? env->GetStringUTFChars(deviceId, NULL) : NULL;
+    const char *mf_c = manufacturer ? env->GetStringUTFChars(manufacturer, NULL) : NULL;
+    const char *sn_c = serial ? env->GetStringUTFChars(serial, NULL) : NULL;
+    const char *fv_c = firmware ? env->GetStringUTFChars(firmware, NULL) : NULL;
+    ap2_hap_service_configure(true, seed, seed_len, pi_c, pin_c, nm_c, id_c, mf_c, sn_c, fv_c, hasAdmin ? true : false);
+    if (pairingId && pi_c) env->ReleaseStringUTFChars(pairingId, pi_c);
+    if (setupCode && pin_c) env->ReleaseStringUTFChars(setupCode, pin_c);
+    if (deviceName && nm_c) env->ReleaseStringUTFChars(deviceName, nm_c);
+    if (deviceId && id_c) env->ReleaseStringUTFChars(deviceId, id_c);
+    if (manufacturer && mf_c) env->ReleaseStringUTFChars(manufacturer, mf_c);
+    if (serial && sn_c) env->ReleaseStringUTFChars(serial, sn_c);
+    if (firmware && fv_c) env->ReleaseStringUTFChars(firmware, fv_c);
+}
+
+extern "C"
+JNIEXPORT jboolean JNICALL
+Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeHomeKitHasAdmin(
+        JNIEnv *env, jobject thiz) {
+    return ap2_hap_service_has_admin() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeHomeKitSetStoragePath(
+        JNIEnv *env, jobject thiz, jstring path) {
+    const char *p = path ? env->GetStringUTFChars(path, NULL) : NULL;
+    ap2_hap_service_set_storage_path(p);
+    if (path && p) env->ReleaseStringUTFChars(path, p);
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeHomeKitClearControllers(
+        JNIEnv *env, jobject thiz) {
+    ap2_hap_service_clear_controllers();
+}
+
+extern "C"
+JNIEXPORT void JNICALL
 Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeSetAlwaysAskPin(
         JNIEnv *env, jobject thiz, jlong handle, jboolean alwaysAskPin) {
 
@@ -425,10 +504,61 @@ Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeServerAudioSetClientGain
 
 extern "C"
 JNIEXPORT void JNICALL
+Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeServerAudioConfigureDsp(
+        JNIEnv *env, jobject thiz, jlong handle, jint channelMode,
+        jboolean muteLeft, jboolean muteRight,
+        jboolean invertLeft, jboolean invertRight,
+        jint delayLeftUs, jint delayRightUs,
+        jboolean loudnessEnabled, jint loudnessRefDb,
+        jboolean eqEnabled, jint eqPreampDb, jstring eqBands,
+        jboolean xoverEnabled, jint xoverHz, jint xoverSlopeDb,
+        jboolean xoverTweeterRight) {
+    server_ctx_t *ctx = (server_ctx_t *)(intptr_t)handle;
+    if (!ctx || !ctx->cb_ctx.audio_engine) return;
+    const char *bands_c = eqBands ? env->GetStringUTFChars(eqBands, NULL) : "";
+    audio_engine_configure_dsp(
+        ctx->cb_ctx.audio_engine, channelMode,
+        muteLeft, muteRight, invertLeft, invertRight,
+        delayLeftUs, delayRightUs,
+        loudnessEnabled, loudnessRefDb,
+        eqEnabled, eqPreampDb, bands_c,
+        xoverEnabled, xoverHz, xoverSlopeDb, xoverTweeterRight);
+    if (eqBands && bands_c) env->ReleaseStringUTFChars(eqBands, bands_c);
+}
+
+extern "C"
+JNIEXPORT void JNICALL
 Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeServerAudioFormat(
         JNIEnv *env, jobject thiz, jlong handle, jint ct, jint spf) {
     server_ctx_t *ctx = (server_ctx_t *)(intptr_t)handle;
     if (ctx && ctx->cb_ctx.audio_engine) audio_engine_on_format(ctx->cb_ctx.audio_engine, ct, spf);
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeServerAudioGetSampleRate(
+        JNIEnv *env, jobject thiz, jlong handle) {
+    server_ctx_t *ctx = (server_ctx_t *)(intptr_t)handle;
+    if (!ctx || !ctx->cb_ctx.audio_engine) return 0;
+    return (jint)audio_engine_get_sample_rate(ctx->cb_ctx.audio_engine);
+}
+
+extern "C"
+JNIEXPORT jfloat JNICALL
+Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeServerAudioGetLoudnessCorrectionDb(
+        JNIEnv *env, jobject thiz, jlong handle) {
+    server_ctx_t *ctx = (server_ctx_t *)(intptr_t)handle;
+    if (!ctx || !ctx->cb_ctx.audio_engine) return 0.0f;
+    return (jfloat)audio_engine_get_loudness_correction_db(ctx->cb_ctx.audio_engine);
+}
+
+extern "C"
+JNIEXPORT jboolean JNICALL
+Java_io_github_jqssun_airplay_bridge_NativeBridge_nativeServerAudioSetSampleRate(
+        JNIEnv *env, jobject thiz, jlong handle, jint sampleRate) {
+    server_ctx_t *ctx = (server_ctx_t *)(intptr_t)handle;
+    if (!ctx || !ctx->cb_ctx.audio_engine) return JNI_FALSE;
+    return audio_engine_set_sample_rate(ctx->cb_ctx.audio_engine, (int)sampleRate) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C"
