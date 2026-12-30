@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 
+#include "audio_dsp.h"
 #include "log_sink.h"
 #include "timeline_buffer.h"
 
@@ -22,9 +23,10 @@ class AudioOutput;
 class OboeCallbacks : public oboe::AudioStreamDataCallback,
                       public oboe::AudioStreamErrorCallback {
 public:
-    OboeCallbacks(std::shared_ptr<TimelineBuffer> timeline, std::shared_ptr<LogSink> log,
-                  int channels)
-        : mTimeline(std::move(timeline)), mLog(std::move(log)), mChannels(channels) {}
+    OboeCallbacks(std::shared_ptr<TimelineBuffer> timeline, std::shared_ptr<AudioDsp> dsp,
+                  std::shared_ptr<LogSink> log, int channels)
+        : mTimeline(std::move(timeline)), mDsp(std::move(dsp)), mLog(std::move(log)),
+          mChannels(channels) {}
 
     void setClientGain(float g) { mClientGain.store(g, std::memory_order_relaxed); }
 
@@ -34,7 +36,9 @@ public:
         mTimeline->read(out, numFrames);
 
         const float gain = mClientGain.load(std::memory_order_relaxed);
-        if (gain < 1.0f) {
+        if (mDsp) {
+            mDsp->process(out, numFrames, gain);
+        } else if (gain < 1.0f) {
             const size_t n = (size_t)numFrames * mChannels;
             for (size_t i = 0; i < n; i++) out[i] = (int16_t)(out[i] * gain);
         }
@@ -47,6 +51,7 @@ private:
     friend class AudioOutput;
 
     std::shared_ptr<TimelineBuffer> mTimeline;
+    std::shared_ptr<AudioDsp> mDsp;
     std::shared_ptr<LogSink> mLog;
     const int mChannels;
     std::atomic<float> mClientGain{1.0f};
@@ -63,18 +68,22 @@ public:
     static std::shared_ptr<AudioOutput> create(int sampleRate, int channels, int oboeBufferFrames,
                                                bool lowLatency,
                                                std::shared_ptr<TimelineBuffer> timeline,
+                                               std::shared_ptr<AudioDsp> dsp,
                                                std::shared_ptr<LogSink> log) {
         auto out = std::make_shared<AudioOutput>(sampleRate, channels, oboeBufferFrames,
-                                                 lowLatency, std::move(timeline), std::move(log));
+                                                 lowLatency, std::move(timeline), std::move(dsp),
+                                                 std::move(log));
         out->mCallbacks->mOwner = out;
         return out;
     }
 
     AudioOutput(int sampleRate, int channels, int oboeBufferFrames, bool lowLatency,
-                std::shared_ptr<TimelineBuffer> timeline, std::shared_ptr<LogSink> log)
+                std::shared_ptr<TimelineBuffer> timeline, std::shared_ptr<AudioDsp> dsp,
+                std::shared_ptr<LogSink> log)
         : mSampleRate(sampleRate), mChannels(channels), mOboeBufferFrames(oboeBufferFrames),
-          mLowLatency(lowLatency), mTimeline(std::move(timeline)), mLog(std::move(log)),
-          mCallbacks(std::make_shared<OboeCallbacks>(mTimeline, mLog, channels)) {}
+          mLowLatency(lowLatency), mTimeline(std::move(timeline)), mDsp(std::move(dsp)),
+          mLog(std::move(log)),
+          mCallbacks(std::make_shared<OboeCallbacks>(mTimeline, mDsp, mLog, channels)) {}
 
     ~AudioOutput() { stop(); }
 
@@ -181,6 +190,7 @@ private:
     const bool mLowLatency;
 
     std::shared_ptr<TimelineBuffer> mTimeline;
+    std::shared_ptr<AudioDsp> mDsp;
     std::shared_ptr<LogSink> mLog;
     std::atomic<bool> mClosing{false};
     std::shared_ptr<OboeCallbacks> mCallbacks;

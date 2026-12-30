@@ -7,6 +7,7 @@
 #include <string.h>
 #include <time.h>
 #include <errno.h>
+#include <math.h>
 #include <android/log.h>
 #include "android_raop_callbacks.h"
 #include "audio_engine.h"
@@ -35,6 +36,7 @@ void android_callbacks_init(android_callback_ctx_t *ctx, JNIEnv *env, jobject ca
     ctx->callback_obj = (*env)->NewGlobalRef(env, callback_obj);
     ctx->h265_enabled = 1;
     ctx->require_pin = 0;
+    ctx->always_ask_pin = 0;
     ctx->registered_count = 0;
     ctx->audio_engine = NULL;
     memset(ctx->registered_keys, 0, sizeof(ctx->registered_keys));
@@ -165,6 +167,8 @@ static void _audio_set_volume(void *cls, float volume) {
 
 static void _audio_get_format(void *cls, unsigned char *ct, unsigned short *spf,
                                bool *usingScreen, bool *isMedia, uint64_t *audioFormat) {
+    /* UxPlay's raop_callbacks_t.audio_get_format only exposes ct/spf/usingScreen/isMedia/audioFormat
+       (and audio_decode_struct has no sample-rate field), so keep the 44100 Hz default here. */
     android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
     JNIEnv *env = _get_env(ctx);
     if (!env) return;
@@ -283,6 +287,7 @@ static void _mirror_video_running(void *cls, bool running) {
 static void _register_client(void *cls, const char *device_id, const char *pk_str, const char *name) {
     android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
     (void)device_id; (void)name;
+    if (ctx->always_ask_pin) return;
     if (ctx->registered_count >= 16) return;
     for (int i = 0; i < ctx->registered_count; i++) {
         if (ctx->registered_keys[i] && strcmp(ctx->registered_keys[i], pk_str) == 0) return;
@@ -293,6 +298,7 @@ static void _register_client(void *cls, const char *device_id, const char *pk_st
 
 static bool _check_register(void *cls, const char *pk_str) {
     android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
+    if (ctx->always_ask_pin) return false;
     for (int i = 0; i < ctx->registered_count; i++) {
         if (ctx->registered_keys[i] && strcmp(ctx->registered_keys[i], pk_str) == 0) return true;
     }
@@ -330,6 +336,7 @@ static void _video_wait_ready(void *cls) {
 }
 
 static void _video_scrub(void *cls, const float position) {
+    if (!isfinite(position)) return;
     android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
     JNIEnv *env = _get_env(ctx);
     if (!env) return;
@@ -337,6 +344,7 @@ static void _video_scrub(void *cls, const float position) {
 }
 
 static void _video_rate(void *cls, const float rate) {
+    if (!isfinite(rate)) return;
     android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
     JNIEnv *env = _get_env(ctx);
     if (!env) return;

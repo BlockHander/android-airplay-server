@@ -21,10 +21,11 @@ import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 /**
- * mDNS responder for usb tether links (usb0/ncm0/rndis0) on Android 16 and below
+ * mDNS responder for usb tether links (usb0/ncm0/rndis0) or LAN links (eth/wlan)
  */
 class UsbMdnsAdvertiser(
     private val services: List<MdnsService>,
+    private val lan: Boolean = false,
     private val onLink: (iface: String?, addr: Inet4Address?) -> Unit,
 ) {
     private class Link(val name: String, val addr: Inet4Address, val mask: Int, val socket: MulticastSocket) {
@@ -41,8 +42,13 @@ class UsbMdnsAdvertiser(
     private val running get() = stopped.count > 0
     private var thread: Thread? = null
     private val main = Handler(Looper.getMainLooper())
-    private val host = listOf("airplay-usb-%06x".format(Random.nextInt(0x1000000)), "local")
+    private val host = listOf(
+        (if (lan) "airplay-%06x" else "airplay-usb-%06x").format(Random.nextInt(0x1000000)),
+        "local",
+    )
 
+    private var activeServices = services
+    private var nameSuffix = 1
     private var link: Link? = null
     private var state = State.CHECKING
     private var checkUntil = 0L
@@ -52,7 +58,7 @@ class UsbMdnsAdvertiser(
     private var nextAnnounce = 0L
 
     fun start() {
-        thread = Thread(::_loop, "usb-mdns").apply { isDaemon = true; start() }
+        thread = Thread(::_loop, if (lan) "lan-mdns" else "usb-mdns").apply { isDaemon = true; start() }
     }
 
     fun stop() {
@@ -86,7 +92,7 @@ class UsbMdnsAdvertiser(
                 if (running) _onPacket(l, packet)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "USB mDNS loop failed", e)
+            Log.w(TAG, "${if (lan) "LAN" else "USB"} mDNS loop failed", e)
         } finally {
             link?.let {
                 _close(it)
@@ -96,13 +102,19 @@ class UsbMdnsAdvertiser(
     }
 
     private fun _scan(now: Long) {
-        val found = try { _findUsb() } catch (_: SocketException) { return }
+        val found = try { if (lan) _findLan() else _findUsb() } catch (_: SocketException) { return }
         val prev = link
         if (found?.first?.name == prev?.name && found?.second?.address == prev?.addr) return
         prev?.let(::_close)
         val l = found?.let { (ni, ia) -> _open(ni, ia) }
         link = l
-        if (l != null) _check(now)
+        if (l != null) {
+            if (lan) {
+                nameSuffix = 1
+                activeServices = services
+            }
+            _check(now)
+        }
         if (l?.name != prev?.name || l?.addr != prev?.addr) _report(l)
     }
 
@@ -111,6 +123,23 @@ class UsbMdnsAdvertiser(
     private fun _findUsb() = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
         .filter { USB_IFACE.matches(it.name) && it.isUp }
         .firstNotNullOfOrNull { ni -> ni.interfaceAddresses.firstOrNull { it.address is Inet4Address }?.let { ni to it } }
+
+    private fun _findLan(): Pair<NetworkInterface, InterfaceAddress>? {
+        val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            .filter { LAN_IFACE.matches(it.name) && it.isUp }
+            .sortedWith(compareBy({ if (it.name.startsWith("eth")) 0 else 1 }, { it.name }))
+        var fallback: Pair<NetworkInterface, InterfaceAddress>? = null
+        for (ni in ifaces) {
+            val v4 = ni.interfaceAddresses.filter { it.address is Inet4Address }
+            val preferred = v4.firstOrNull { !it.address.isLoopbackAddress && !it.address.isLinkLocalAddress }
+            if (preferred != null) return ni to preferred
+            if (fallback == null) {
+                val usable = v4.firstOrNull { !it.address.isLoopbackAddress }
+                if (usable != null) fallback = ni to usable
+            }
+        }
+        return fallback
+    }
 
     private fun _open(ni: NetworkInterface, ia: InterfaceAddress): Link? {
         val socket = MulticastSocket(null)
@@ -122,7 +151,8 @@ class UsbMdnsAdvertiser(
             socket.timeToLive = 255
             socket.soTimeout = RECEIVE_TIMEOUT_MS
             val prefix = ia.networkPrefixLength.toInt()
-            Log.i(TAG, "USB link ${ni.name} ${ia.address.hostAddress}/$prefix")
+            val mode = if (lan) "LAN" else "USB"
+            Log.i(TAG, "$mode link ${ni.name} ${ia.address.hostAddress}/$prefix")
             Link(ni.name, ia.address as Inet4Address, if (prefix <= 0) 0 else -1 shl (32 - prefix), socket)
         } catch (e: Exception) {
             socket.close()
@@ -147,7 +177,7 @@ class UsbMdnsAdvertiser(
         when (state) {
             State.CHECKING -> when {
                 now >= checkUntil -> {
-                    Log.i(TAG, "Advertising on ${l.name}")
+                    Log.i(TAG, "Advertising on ${l.name} (${l.addr.hostAddress})")
                     state = State.ACTIVE
                     announced = 0
                     nextAnnounce = now
@@ -195,11 +225,18 @@ class UsbMdnsAdvertiser(
     private fun _foreignSeen(l: Link) {
         val now = SystemClock.elapsedRealtime()
         foreignAt = now
+        if (lan && state == State.CHECKING && nameSuffix < MAX_CONFLICT_SUFFIX) {
+            nameSuffix++
+            activeServices = services.map { it.copy(name = "${it.name} ($nameSuffix)") }
+            Log.i(TAG, "Name conflict on ${l.name}, retrying with suffix ($nameSuffix)")
+            _check(now)
+            return
+        }
         if (state == State.YIELDED) return
         if (state == State.ACTIVE) {
             Log.i(TAG, "Another responder showed up on ${l.name}, yielding")
             // withdraw host-bound records only
-            _send(l, services.map(::_srv) + _a(l), goodbye = true)
+            _send(l, activeServices.map(::_srv) + _a(l), goodbye = true)
         } else {
             Log.i(TAG, "Another responder covers ${l.name}, staying quiet")
         }
@@ -213,7 +250,7 @@ class UsbMdnsAdvertiser(
         var pos = 12
         repeat(_rd16(d, 4)) {
             val (name, next) = _readName(d, pos) ?: return false
-            if (services.any { _eq(name, _instance(it)) }) return true
+            if (activeServices.any { _eq(name, _instance(it)) }) return true
             pos = next + 4
         }
         return false
@@ -234,7 +271,7 @@ class UsbMdnsAdvertiser(
             val rdata = next + 10
             val end = rdata + _rd16(d, next + 8)
             if (end > d.size) return result
-            if (type == TYPE_SRV && end > rdata + 6 && services.any { _eq(name, _instance(it)) }) {
+            if (type == TYPE_SRV && end > rdata + 6 && activeServices.any { _eq(name, _instance(it)) }) {
                 val target = _readName(d, rdata + 6)?.first
                 if (target != null && !_eq(target, host)) {
                     if (ttl != 0) return true
@@ -262,13 +299,13 @@ class UsbMdnsAdvertiser(
     })
     private fun _a(l: Link) = Record(host, TYPE_A, true, TTL_HOST, l.addr.address)
 
-    private fun _records(l: Link) = services.flatMap { listOf(_ptr(it), _srv(it), _txt(it), _enum(it)) } + _a(l)
+    private fun _records(l: Link) = activeServices.flatMap { listOf(_ptr(it), _srv(it), _txt(it), _enum(it)) } + _a(l)
 
     // packets
 
     private fun _query(l: Link) = _transmit(l, _bytes {
-        _u16(0); _u16(0); _u16(services.size); _u16(0); _u16(0); _u16(0)
-        services.forEach { write(_name(_instance(it))); _u16(TYPE_SRV); _u16(CLASS_IN) }
+        _u16(0); _u16(0); _u16(activeServices.size); _u16(0); _u16(0); _u16(0)
+        activeServices.forEach { write(_name(_instance(it))); _u16(TYPE_SRV); _u16(CLASS_IN) }
     }, GROUP)
 
     private fun _answer(l: Link, from: InetSocketAddress, d: ByteArray) {
@@ -282,8 +319,8 @@ class UsbMdnsAdvertiser(
             val type = _rd16(d, next)
             pos = next + 4
             fun wants(t: Int) = type == t || type == TYPE_ANY
-            if (_eq(name, SERVICES) && wants(TYPE_PTR)) services.forEach { answers.add(_enum(it)) }
-            for (s in services) {
+            if (_eq(name, SERVICES) && wants(TYPE_PTR)) activeServices.forEach { answers.add(_enum(it)) }
+            for (s in activeServices) {
                 if (_eq(name, _type(s)) && wants(TYPE_PTR)) {
                     answers.add(_ptr(s))
                     extras.add(_srv(s), _txt(s), _a(l))
@@ -340,6 +377,8 @@ class UsbMdnsAdvertiser(
     companion object {
         private const val TAG = "UsbMdnsAdvertiser"
         private val USB_IFACE = Regex("(usb|rndis|ncm)\\d+")
+        private val LAN_IFACE = Regex("(eth|wlan)\\d+")
+        private const val MAX_CONFLICT_SUFFIX = 20
         private const val MDNS_PORT = 5353
         private val GROUP = InetSocketAddress(InetAddress.getByName("224.0.0.251"), MDNS_PORT)
         private const val SCAN_MS = 2000L

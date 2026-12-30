@@ -1,0 +1,89 @@
+Subject: [PATCH] Ignore invalid /scrub and /rate requests
+
+Guard against NULL from strstr(data, "=") before adding 1 (fixes SIGSEGV
+at 0x1 when /scrub or /rate arrives without '='), and return early when
+the query string, value, or parsed finite float is missing/invalid so
+malformed requests do not reset playback to 0 or pause. Uses (v - v) == 0
+to reject NaN/Inf without assuming <math.h> is included.
+
+Upstream ref: FDH2/UxPlay@0555e0e
+
+diff --git a/lib/http_handlers.h b/lib/http_handlers.h
+--- a/lib/http_handlers.h
++++ b/lib/http_handlers.h
+@@ -107,19 +107,27 @@ http_handler_scrub(raop_conn_t *conn, http_request_t *request, http_response_t *
+                    char **response_data, int *response_datalen) {
+     raop_t *raop = conn->raop;
+     const char *url = http_request_get_url(request);
+-    const char *data = strstr(url, "?");
+-    float scrub_position = 0.0f;
+-    if (data) {
+-        data++;
+-        const char *position = strstr(data, "=") + 1;
+-        char *end = NULL;
+-        double value = strtod(position, &end);
+-        if (end && end != position) {
+-            scrub_position = (float) value;
+-            logger_log(raop->logger, LOGGER_DEBUG, "http_handler_scrub: got position = %.6f",
+-                       scrub_position);	  
+-        }
++    const char *data = url ? strstr(url, "?") : NULL;
++    if (!data) {
++        logger_log(raop->logger, LOGGER_DEBUG, "http_handler_scrub: ignoring request without query");
++        return;
+     }
++    data++;
++    const char *eq = strstr(data, "=");
++    if (!eq) {
++        logger_log(raop->logger, LOGGER_DEBUG, "http_handler_scrub: ignoring request without '='");
++        return;
++    }
++    const char *position = eq + 1;
++    char *end = NULL;
++    double value = strtod(position, &end);
++    float scrub_position = (float) value;
++    if (!end || end == position || (scrub_position - scrub_position) != 0.0f) {
++        logger_log(raop->logger, LOGGER_DEBUG, "http_handler_scrub: ignoring invalid position");
++        return;
++    }
++    logger_log(raop->logger, LOGGER_DEBUG, "http_handler_scrub: got position = %.6f",
++               scrub_position);
+     logger_log(raop->logger, LOGGER_DEBUG, "**********************SCRUB %f ***********************",scrub_position);
+     raop->callbacks.on_video_scrub(raop->callbacks.cls, scrub_position);
+ }
+@@ -130,17 +138,24 @@ http_handler_rate(raop_conn_t *conn, http_request_t *request, http_response_t *r
+ 
+     raop_t *raop = conn->raop;
+     const char *url = http_request_get_url(request);
+-    const char *data = strstr(url, "?");
+-    float rate_value = 0.0f;
+-    if (data) {
+-        data++;
+-        const char *rate = strstr(data, "=") + 1;
+-        char *end = NULL;
+-        float value = strtof(rate, &end);
+-        if (end && end != rate) {
+-            rate_value =  value;
+-            logger_log(raop->logger, LOGGER_DEBUG, "http_handler_rate: got rate = %.6f", rate_value);
+-        }
++    const char *data = url ? strstr(url, "?") : NULL;
++    if (!data) {
++        logger_log(raop->logger, LOGGER_DEBUG, "http_handler_rate: ignoring request without query");
++        return;
++    }
++    data++;
++    const char *eq = strstr(data, "=");
++    if (!eq) {
++        logger_log(raop->logger, LOGGER_DEBUG, "http_handler_rate: ignoring request without '='");
++        return;
++    }
++    const char *rate = eq + 1;
++    char *end = NULL;
++    float rate_value = strtof(rate, &end);
++    if (!end || end == rate || (rate_value - rate_value) != 0.0f) {
++        logger_log(raop->logger, LOGGER_DEBUG, "http_handler_rate: ignoring invalid rate");
++        return;
+     }
++    logger_log(raop->logger, LOGGER_DEBUG, "http_handler_rate: got rate = %.6f", rate_value);
+     raop->callbacks.on_video_rate(raop->callbacks.cls, rate_value);
+ }

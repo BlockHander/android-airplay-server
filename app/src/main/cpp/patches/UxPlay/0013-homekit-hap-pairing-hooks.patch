@@ -1,0 +1,302 @@
+--- a/lib/httpd.c
++++ b/lib/httpd.c
+@@ -204,10 +204,17 @@
+     }
+ }
+ 
++extern void ap2_hap_service_set_current_fd(int fd);
++extern int ap2_hap_service_recv(int fd, void *buf, size_t cap);
++extern int ap2_hap_service_send(int fd, const void *buf, size_t len);
++extern void ap2_hap_service_close_fd(int fd);
++extern int ap2_hap_service_intercept_ap2(int fd, const unsigned char *buf, size_t len);
++
+ static void
+ httpd_remove_connection(httpd_t *httpd, http_connection_t *connection, int sock_err)
+ {
+     int socket_fd = connection->socket_fd;
++    ap2_hap_service_close_fd(socket_fd);
+     if (sock_err) {
+         logger_log(httpd->logger, LOGGER_ERR, "httpd: recv error %d on socket %d: %s",
+                    sock_err, socket_fd, SOCKET_ERROR_STRING(sock_err));
+@@ -499,7 +506,7 @@
+                 int readstart = 0;
+                 new_request = 0;
+                 while (readstart < 8) {
+-                    int ret = recv(connection->socket_fd, buffer + readstart, sizeof(buffer) - readstart, 0);
++                    int ret = ap2_hap_service_recv(connection->socket_fd, buffer + readstart, sizeof(buffer) - readstart);
+                     if (ret == 0) {
+                         logger_log(httpd->logger, LOGGER_DEBUG, "client closed connection on socket %d",
+                                    connection->socket_fd);
+@@ -525,7 +532,7 @@
+                     http_request_set_reverse(connection->request);  
+                 }
+             } else {
+-                int ret = recv(connection->socket_fd, buffer, sizeof(buffer), 0);
++                int ret = ap2_hap_service_recv(connection->socket_fd, buffer, sizeof(buffer));
+                 if (ret == 0) {
+                     httpd_remove_connection(httpd, connection, 0);
+                     continue;
+@@ -555,6 +562,12 @@
+                 continue;
+             }
+ 
++            /* Intercept AP2 RTSP methods unknown to llhttp (e.g. SETPEERS) */
++            if (recv_datalen > 0 && ap2_hap_service_intercept_ap2(connection->socket_fd, (const unsigned char *)buffer, (size_t)recv_datalen)) {
++                http_request_destroy(connection->request);
++                connection->request = NULL;
++                continue;
++            }
+             /* Parse HTTP request from data read from connection */
+             http_request_add_data(connection->request, buffer, recv_datalen);
+             if (http_request_has_error(connection->request)) {
+@@ -580,7 +593,9 @@
+                                "connection %d, method = %s, url = %s, protocol = %s",
+                                connection->socket_fd, i, method, url, protocol);
+                 }
++                ap2_hap_service_set_current_fd(connection->socket_fd);
+                 httpd->callbacks.conn_request(connection->user_data, connection->request, &response);
++                ap2_hap_service_set_current_fd(-1);
+                 http_request_destroy(connection->request);
+                 connection->request = NULL;
+ 
+@@ -593,14 +608,9 @@
+                     /* Get response data and datalen */
+                     data = http_response_get_data(response, &datalen);
+ 
+-                    written = 0;
+-                    while (written < datalen) {
+-                        ret = send(connection->socket_fd, data+written, datalen-written, 0);
+-                        if (ret == -1) {
+-                            logger_log(httpd->logger, LOGGER_ERR, "httpd error in sending data");
+-                            break;
+-                        }
+-                        written += ret;
++                    written = ap2_hap_service_send(connection->socket_fd, data, (size_t)datalen);
++                    if (written < 0) {
++                        logger_log(httpd->logger, LOGGER_ERR, "httpd error in sending data");
+                     }
+ 
+                     if (http_response_get_disconnect(response)) {
+--- a/lib/raop.c
++++ b/lib/raop.c
+@@ -333,7 +333,7 @@
+     http_response_init(*response, protocol, 200, "OK");
+ 
+     /* is this really necessary? or is it obsolete? (added for all RTSP requests EXCEPT "RECORD") */
+-    if (cseq && strcmp(method, "RECORD")) {
++    if (cseq && strcmp(method, "RECORD") && !ap2_hap_service_enabled()) {
+ 	    http_response_add_header(*response, "Audio-Jack-Status", "connected; type=digital");
+     }
+ 
+@@ -413,6 +413,13 @@
+                 handler = &raop_handler_pairsetup;
+             } else if (!strcmp(url, "/pair-verify")) {
+                 handler = &raop_handler_pairverify;
++            } else if (!strcmp(url, "/configure")) {
++                handler = &raop_handler_configure;
++            } else if (!strcmp(url, "/pair-add") || !strcmp(url, "/pair-remove") ||
++                       !strcmp(url, "/pair-list") || !strcmp(url, "/pairings")) {
++                handler = &raop_handler_pairings;
++            } else if (!strcmp(url, "/command")) {
++                handler = NULL;
+             } else if (!strcmp(url, "/fp-setup")) {
+                 handler = &raop_handler_fpsetup;
+             } else if (!strcmp(url, "/audioMode")) {
+@@ -437,6 +444,11 @@
+             handler = &raop_handler_flush;
+         } else if (!strcmp(method, "TEARDOWN")) {
+             handler = &raop_handler_teardown;
++        } else if (ap2_hap_service_enabled() &&
++                   (!strcmp(method, "FLUSHBUFFERED") || !strcmp(method, "PAUSE") ||
++                    !strcmp(method, "SETPEERS") || !strcmp(method, "SETPEERSX") ||
++                    !strcmp(method, "SETRATEANCHORTIME") || !strcmp(method, "LOUDNESSNORMALIZATION"))) {
++            handler = NULL;
+         } else {
+             http_response_init(*response, protocol, 501, "Not Implemented");
+         }
+@@ -484,7 +496,7 @@
+ 
+     finish:;
+     if (!hls_request) {
+-        http_response_add_header(*response, "Server", "AirTunes/"GLOBAL_VERSION);
++        http_response_add_header(*response, "Server", ap2_hap_service_enabled() ? "AirTunes/366.0" : "AirTunes/"GLOBAL_VERSION);
+         if (cseq) {
+             http_response_add_header(*response, "CSeq", cseq);
+         }
+--- a/lib/raop_handlers.h
++++ b/lib/raop_handlers.h
+@@ -33,6 +33,23 @@
+                                http_response_t *, char **, int *);
+ 
+ 
++extern bool ap2_hap_service_enabled(void);
++extern int ap2_hap_service_handle_pair_setup(const unsigned char *in, size_t in_len,
++                                             unsigned char **out_buf, size_t *out_len);
++extern int ap2_hap_service_handle_pair_verify(const unsigned char *in, size_t in_len,
++                                              unsigned char **out_buf, size_t *out_len);
++extern int ap2_hap_service_handle_info(unsigned char **out_buf, size_t *out_len);
++extern int ap2_hap_service_handle_configure(const unsigned char *in, size_t in_len,
++                                            unsigned char **out_buf, size_t *out_len);
++extern int ap2_hap_service_handle_pairings(const char *url,
++                                           const unsigned char *in, size_t in_len,
++                                           unsigned char **out_buf, size_t *out_len);
++extern int ap2_hap_service_handle_setup_103(const unsigned char *shk, size_t shk_len,
++                                            int ct, int spf, int sample_rate,
++                                            unsigned short *out_data_port,
++                                            unsigned int *out_buf_size);
++extern void ap2_buffered_rx_stop(void);
++
+ static void
+ raop_handler_info(raop_conn_t *conn,
+                   http_request_t *request, http_response_t *response,
+@@ -40,6 +57,17 @@
+ {
+     raop_t *raop = conn->raop;
+     assert(raop->dnssd);
++    {
++        unsigned char *hk_info = NULL;
++        size_t hk_len = 0;
++        int handled = ap2_hap_service_handle_info(&hk_info, &hk_len);
++        if (handled > 0 && hk_info && hk_len > 0) {
++            http_response_add_header(response, "Content-Type", "application/x-apple-binary-plist");
++            *response_data = (char *) hk_info;
++            *response_datalen = (int) hk_len;
++            return;
++        }
++    }
+ 
+     /* There are three possible RTSP/1.0  GET/info requests
+        (1) with a CSeq number and with a plist
+@@ -440,6 +468,41 @@
+ }
+ 
+ static void
++raop_handler_configure(raop_conn_t *conn,
++                       http_request_t *request, http_response_t *response,
++                       char **response_data, int *response_datalen)
++{
++    (void) conn;
++    int datalen = 0;
++    const unsigned char *data = (const unsigned char *) http_request_get_data(request, &datalen);
++    unsigned char *out = NULL;
++    size_t out_len = 0;
++    if (ap2_hap_service_handle_configure(data, datalen > 0 ? (size_t) datalen : 0, &out, &out_len) > 0 && out) {
++        http_response_add_header(response, "Content-Type", "application/x-apple-binary-plist");
++        *response_data = (char *) out;
++        *response_datalen = (int) out_len;
++    }
++}
++
++static void
++raop_handler_pairings(raop_conn_t *conn,
++                      http_request_t *request, http_response_t *response,
++                      char **response_data, int *response_datalen)
++{
++    (void) conn;
++    int datalen = 0;
++    const char *url = http_request_get_url(request);
++    const unsigned char *data = (const unsigned char *) http_request_get_data(request, &datalen);
++    unsigned char *out = NULL;
++    size_t out_len = 0;
++    if (ap2_hap_service_handle_pairings(url, data, datalen > 0 ? (size_t) datalen : 0, &out, &out_len) > 0 && out) {
++        http_response_add_header(response, "Content-Type", "application/octet-stream");
++        *response_data = (char *) out;
++        *response_datalen = (int) out_len;
++    }
++}
++
++static void
+ raop_handler_pairsetup(raop_conn_t *conn,
+                        http_request_t *request, http_response_t *response,
+                        char **response_data, int *response_datalen)
+@@ -449,8 +512,19 @@
+     //const char *data;
+     int datalen = 0;
+ 
+-    //data =
+-    http_request_get_data(request, &datalen);
++    const unsigned char *data = (const unsigned char *) http_request_get_data(request, &datalen);
++    if (data && datalen > 0 && datalen != 32) {
++        unsigned char *tlv_out = NULL;
++        size_t tlv_len = 0;
++        int handled = ap2_hap_service_handle_pair_setup(data, (size_t) datalen, &tlv_out, &tlv_len);
++        if (handled > 0 && tlv_out && tlv_len > 0) {
++            http_response_add_header(response, "Content-Type", "application/octet-stream");
++            *response_data = (char *) tlv_out;
++            *response_datalen = (int) tlv_len;
++            return;
++        }
++        if (handled < 0) return;
++    }
+     if (datalen != 32) {
+         logger_log(raop->logger, LOGGER_ERR, "Invalid pair-setup data");
+         return;
+@@ -488,6 +562,18 @@
+     int datalen = 0;
+ 
+     data = (unsigned char *) http_request_get_data(request, &datalen);
++    if (data && datalen > 0 && (data[0] == 0x06 || data[0] == 0x05)) {
++        unsigned char *tlv_out = NULL;
++        size_t tlv_len = 0;
++        int handled = ap2_hap_service_handle_pair_verify(data, (size_t) datalen, &tlv_out, &tlv_len);
++        if (handled > 0 && tlv_out && tlv_len > 0) {
++            http_response_add_header(response, "Content-Type", "application/octet-stream");
++            *response_data = (char *) tlv_out;
++            *response_datalen = (int) tlv_len;
++            return;
++        }
++        if (handled < 0) return;
++    }
+     if (datalen < 4) {
+         logger_log(raop->logger, LOGGER_ERR, "Invalid pair-verify data");
+         return;
+@@ -593,7 +679,9 @@
+                      http_request_t *request, http_response_t *response,
+                      char **response_data, int *response_datalen)
+ {
+-    http_response_add_header(response, "Public", "SETUP, RECORD, FLUSH, TEARDOWN, OPTIONS, GET_PARAMETER, SET_PARAMETER");
++    http_response_add_header(response, "Public", ap2_hap_service_enabled()
++        ? "SETUP, RECORD, PAUSE, FLUSH, FLUSHBUFFERED, TEARDOWN, OPTIONS, POST, GET, SET_PARAMETER, GET_PARAMETER, SETPEERS, SETPEERSX, SETRATEANCHORTIME, LOUDNESSNORMALIZATION"
++        : "SETUP, RECORD, FLUSH, TEARDOWN, OPTIONS, GET_PARAMETER, SET_PARAMETER");
+ }
+ 
+ static void
+@@ -1050,6 +1138,38 @@
+                 break;
+                 }
+ 
++            case 103: {
++                uint64_t uval = 0;
++                int ct = 4, spf = 1024, sr = 44100;
++                plist_t n_ct = plist_dict_get_item(req_stream_node, "ct");
++                if (n_ct) { plist_get_uint_val(n_ct, &uval); ct = (int) uval; }
++                plist_t n_spf = plist_dict_get_item(req_stream_node, "spf");
++                if (n_spf) { plist_get_uint_val(n_spf, &uval); spf = (int) uval; }
++                plist_t n_fmt = plist_dict_get_item(req_stream_node, "audioFormat");
++                if (n_fmt) {
++                    plist_get_uint_val(n_fmt, &uval);
++                    if (uval & (1ULL << 23)) sr = 48000;
++                    if (uval & (1ULL << 21)) { sr = 48000; ct = 2; }
++                }
++                char *shk = NULL; uint64_t shk_len = 0;
++                plist_t n_shk = plist_dict_get_item(req_stream_node, "shk");
++                if (n_shk) plist_get_data_val(n_shk, &shk, &shk_len);
++                unsigned short dport = 0; unsigned int buf_sz = 0;
++                int ok = ap2_hap_service_handle_setup_103((const unsigned char *)shk, (size_t)shk_len,
++                                                          ct, spf, sr, &dport, &buf_sz);
++                if (shk) free(shk);
++                if (ok > 0 && dport > 0) {
++                    plist_t rs = plist_new_dict();
++                    plist_dict_set_item(rs, "type", plist_new_uint(103));
++                    plist_dict_set_item(rs, "dataPort", plist_new_uint(dport));
++                    plist_dict_set_item(rs, "controlPort", plist_new_uint(0));
++                    plist_dict_set_item(rs, "audioBufferSize", plist_new_uint(buf_sz));
++                    plist_array_append_item(res_streams_node, rs);
++                } else {
++                    http_response_set_disconnect(response, 1);
++                }
++                break;
++            }
+             default:
+                 logger_log(raop->logger, LOGGER_ERR, "SETUP tries to setup stream of unknown type %llu", type);
+                 http_response_set_disconnect(response, 1);

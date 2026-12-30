@@ -52,10 +52,12 @@ import io.github.jqssun.airplay.discovery.MdnsService
 import io.github.jqssun.airplay.discovery.NsdServiceManager
 import io.github.jqssun.airplay.discovery.UsbMdnsAdvertiser
 import io.github.jqssun.airplay.download.VideoDownloader
+import io.github.jqssun.airplay.homekit.HomeKitPairingStore
 import io.github.jqssun.airplay.renderer.AirPlayVideoPlayer
 import io.github.jqssun.airplay.renderer.AudioRenderer
 import io.github.jqssun.airplay.renderer.VideoRenderer
 import io.github.jqssun.airplay.viewmodel.DebugInfo
+import io.github.jqssun.airplay.web.WebControlServer
 import java.net.NetworkInterface
 import java.security.SecureRandom
 import kotlin.math.abs
@@ -160,6 +162,7 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
 
     @Volatile private var _progressBaseMs = 0L
     @Volatile private var _progressBaseTime = 0L
+    @Volatile private var _localPauseAtMs = 0L
 
     fun currentPositionMs(): Long {
         if (_progressBaseTime == 0L || !_playing.value) return _positionMs.value
@@ -187,6 +190,10 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
     private var _clientVolSteps = 0
     private val _clientVolTimeout = Runnable { _clientVolDriveEnd() }
 
+    private var webServer: WebControlServer? = null
+    private val recentLogs = ArrayDeque<String>()
+    private val logLock = Any()
+
     var logCallback: ((String) -> Unit)? = null
 
     @Volatile private var _lastPin: String? = null
@@ -196,12 +203,21 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
             value?.invoke(_lastPin)
         }
 
+    private fun recordLog(msg: String) {
+        synchronized(logLock) {
+            if (recentLogs.size >= 200) recentLogs.removeFirst()
+            recentLogs.addLast(msg)
+        }
+    }
+
     private fun log(msg: String) {
         Log.i(TAG, msg)
+        recordLog(msg)
         logCallback?.invoke(msg)
     }
 
     override fun onLog(msg: String) {
+        recordLog(msg)
         logCallback?.invoke(msg)
     }
 
@@ -310,6 +326,11 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
             _videoPlaybackSize.value = width to height
         }
         airPlayVideoPlayer.onTitle = { _videoTitle.value = it ?: "" }
+        airPlayVideoPlayer.onError = { error ->
+            val cause = error.cause?.message
+            val detail = if (cause != null) "${error.message}; cause: $cause" else error.message
+            log("AirPlay Video error: ${error.errorCodeName} ($detail)")
+        }
         airPlayVideoPlayer.onEnded = { _endVideoPlayback("AirPlay Video stopped (player)") }
         airPlayVideoPlayer.onPlaybackInfo = { snapshot ->
             if (nativeHandle != 0L) {
@@ -331,6 +352,14 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
             prefs.audioConfigFlow()
                 .debounce(AUDIO_CONFIG_DEBOUNCE_MS)
                 .collect { audioRenderer.updateConfig(it) }
+        }
+        lifecycleScope.launch {
+            prefs.audioDspConfigFlow()
+                .collect { audioRenderer.updateDspConfig(it) }
+        }
+        lifecycleScope.launch {
+            prefs.observe { this[Prefs.WEB_UI_ENABLED] to this[Prefs.WEB_UI_PORT] }
+                .collect { (enabled, port) -> _updateWebServer(enabled, port) }
         }
         lifecycleScope.launch {
             prefs.observe { this[Prefs.SYNC_CLIENT_VOLUME] }.collect {
@@ -367,14 +396,40 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
             _failStart()
             return
         }
+        val hwAddr = getHwAddr()
         val effectiveName = prefs[Prefs.SERVER_NAME].ifBlank { Prefs.SERVER_NAME.def }
+        val engine = prefs[Prefs.AIRPLAY_ENGINE]
+        if (engine == Prefs.ENGINE_AP2_HOMEKIT) {
+            NativeBridge.nativeHomeKitSetStoragePath(filesDir.resolve("hk_controllers.bin").absolutePath)
+            val hk = HomeKitPairingStore(this).loadOrCreate()
+            val setupCode = HomeKitPairingStore.formatSetupCode(prefs[Prefs.HOMEKIT_SETUP_PIN])
+            val seedBytes = runCatching { java.util.Base64.getDecoder().decode(hk.identitySeedBase64) }.getOrNull()
+            val serial = hwAddr.joinToString("") { "%02X".format(it) }
+            val deviceId = hwAddr.joinToString(":") { "%02X".format(it) }
+            val pairingId = "${serial.take(8)}-${serial.drop(8).padEnd(4, '0')}-4000-8000-000000000001"
+            NativeBridge.nativeConfigureHomeKitHap(
+                enabled = true,
+                identitySeed = seedBytes,
+                pairingId = pairingId,
+                setupCode = setupCode,
+                deviceName = effectiveName,
+                deviceId = deviceId,
+                manufacturer = "AirPlay Android",
+                serial = serial,
+                firmware = "1.0.0",
+                hasAdmin = hk.pairingsCount > 0,
+            )
+            log("Engine: AirPlay 2 / HomeKit (Beta) — identity ready (c#${hk.configNumber}, setup $setupCode).")
+        } else {
+            NativeBridge.nativeConfigureHomeKitHap(false, null, null, null, null, null, null, null, null, false)
+            log("Engine: Legacy (UxPlay)")
+        }
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "airplay:server").apply { acquire() }
 
         nsdManager = NsdServiceManager(this).apply { acquireMulticastLock() }
 
-        val hwAddr = getHwAddr()
         val keyFile = filesDir.resolve("airplay.pem").absolutePath
         val nohold = prefs[Prefs.ALLOW_NEW_CONN]
         val requirePin = prefs[Prefs.REQUIRE_PIN]
@@ -405,6 +460,8 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         val aac = prefs[Prefs.AAC_ENABLED]
 
         videoRenderer.enforceSdr = prefs[Prefs.ENFORCE_SDR]
+        videoRenderer.directSurfaceRender = prefs[Prefs.DIRECT_SURFACE_RENDER]
+        videoRenderer.swapChroma = prefs[Prefs.SWAP_CHROMA]
         videoRenderer.keyAllowFrameDrop = prefs[Prefs.KEY_ALLOW_FRAME_DROP]
         videoRenderer.selector.maxOperatingRate = Prefs.forced(prefs[Prefs.OPERATING_RATE])
         videoRenderer.benchmarkLog = prefs[Prefs.BENCHMARK_LOG]
@@ -412,9 +469,28 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         videoRenderer.scheduledOutputBufferRelease = prefs[Prefs.SCHEDULED_OUTPUT_BUFFER_RELEASE]
         NativeBridge.nativeSetH265Enabled(nativeHandle, h265)
         NativeBridge.nativeSetCodecs(nativeHandle, alac, aac)
-        val advertiseVideo = prefs[Prefs.ADVERTISE_VIDEO]
-        val advertiseMirroring = prefs[Prefs.ADVERTISE_MIRRORING]
+        val speakerMode = prefs[Prefs.DEVICE_TYPE] == Prefs.SPEAKER
+        val advertiseVideo = if (speakerMode) false else prefs[Prefs.ADVERTISE_VIDEO]
+        val advertiseMirroring = if (speakerMode) false else prefs[Prefs.ADVERTISE_MIRRORING]
         val advertiseAudio = prefs[Prefs.ADVERTISE_AUDIO]
+        if (engine == Prefs.ENGINE_AP2_HOMEKIT) {
+            NativeBridge.nativeSetModel(nativeHandle, "AirPlaySpeaker1,1")
+            val serial = hwAddr.joinToString("") { "%02X".format(it) }
+            val pairingId = "${serial.take(8)}-${serial.drop(8).padEnd(4, '0')}-4000-8000-000000000001"
+            NativeBridge.nativeSetHomeKitMode(
+                nativeHandle, true,
+                pairingId = pairingId,
+                manufacturer = "AirPlay Android",
+                serial = serial,
+                firmware = "1.0.0",
+            )
+        } else if (speakerMode) {
+            NativeBridge.nativeSetModel(nativeHandle, "AirPort10,115")
+            NativeBridge.nativeSetHomeKitMode(nativeHandle, false, "", "", "", "")
+        } else {
+            NativeBridge.nativeSetHomeKitMode(nativeHandle, false, "", "", "", "")
+        }
+        NativeBridge.nativeSetAlwaysAskPin(nativeHandle, prefs[Prefs.ALWAYS_ASK_PIN])
         NativeBridge.nativeSetHlsEnabled(nativeHandle, advertiseVideo)
         NativeBridge.nativeSetLang(nativeHandle, ConfigurationCompat.getLocales(resources.configuration).toLanguageTags().replace(',', ':'))
         NativeBridge.nativeSetFeature(nativeHandle, NativeBridge.FT_MIRROR, advertiseMirroring)
@@ -455,6 +531,10 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
             usbAdvertiser = UsbMdnsAdvertiser(services) { iface, addr ->
                 log(if (iface == null) "USB link down" else "USB link up on $iface (${addr?.hostAddress})")
             }.apply { start() }
+        } else if (prefs[Prefs.OWN_MDNS]) {
+            usbAdvertiser = UsbMdnsAdvertiser(services, lan = true) { iface, addr ->
+                log(if (iface == null) "mDNS link down" else "mDNS link up on $iface (${addr?.hostAddress})")
+            }.apply { start() }
         } else {
             nsdManager?.register(services)
         }
@@ -462,6 +542,22 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         _serverState.value = ServerState.RUNNING
         if (ensureServiceStarted) {
             ContextCompat.startForegroundService(this, Intent(this, AirPlayService::class.java))
+        }
+        if (engine == Prefs.ENGINE_AP2_HOMEKIT) {
+            var lastHasAdmin = NativeBridge.nativeHomeKitHasAdmin()
+            lifecycleScope.launch {
+                while (_serverState.value == ServerState.RUNNING &&
+                    prefs[Prefs.AIRPLAY_ENGINE] == Prefs.ENGINE_AP2_HOMEKIT) {
+                    kotlinx.coroutines.delay(1500L)
+                    val nowHasAdmin = NativeBridge.nativeHomeKitHasAdmin()
+                    if (nowHasAdmin != lastHasAdmin) {
+                        lastHasAdmin = nowHasAdmin
+                        log("HomeKit admin state changed (hasAdmin=$nowHasAdmin) — restarting mDNS with flags=${if (nowHasAdmin) "0x404" else "0x4"}")
+                        _restartServer()
+                        break
+                    }
+                }
+            }
         }
         promoteToForeground()
         log("Server started on port $port")
@@ -558,6 +654,7 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         _trackInfo.value = TrackInfo()
         _positionMs.value = 0
         _durationMs.value = 0
+        _localPauseAtMs = 0L
         _serverState.value = ServerState.STOPPED
         _connectionCount.value = 0
         _clientVol = null
@@ -624,6 +721,8 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
     }
 
     override fun onDestroy() {
+        webServer?.stop()
+        webServer = null
         stopServer()
         dacpPlayer.release()
         mediaReceiver?.let {
@@ -797,7 +896,22 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         val firstConnection = _connectionCount.value == 0
         _connectionCount.value++
         log("Sender connected (${_connectionCount.value})")
-        if (firstConnection && shouldLaunchOnConnect()) launchMainActivity()
+        val wake = firstConnection && prefs[Prefs.WAKE_ON_CONNECT]
+        if (wake) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (!pm.isInteractive) {
+                try {
+                    @Suppress("DEPRECATION")
+                    pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        "airplay:wake"
+                    ).acquire(10_000L)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to acquire wake lock", e)
+                }
+            }
+        }
+        if (firstConnection && (shouldLaunchOnConnect() || wake)) launchMainActivity(wake)
     }
 
     override fun onConnectionDestroy() {
@@ -814,6 +928,7 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
             _trackInfo.value = TrackInfo()
             _positionMs.value = 0
             _durationMs.value = 0
+            _localPauseAtMs = 0L
             dacpController?.reset()
             _clientVol = null
             _mainHandler.post {
@@ -861,15 +976,22 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
     }
 
     override fun onProgress(start: Long, curr: Long, end: Long) {
-        val rate = 44100.0
+        val rate = audioRenderer.sampleRate().toDouble()
         val posMs = ((curr - start) / rate * 1000).toLong().coerceAtLeast(0)
         val durMs = ((end - start) / rate * 1000).toLong().coerceAtLeast(0)
         // pause/resume transitions emit degenerate progress; keep the last good value
         if (durMs <= 0) return
+        val elapsed = SystemClock.elapsedRealtime()
+        if (!_playing.value && _localPauseAtMs != 0L &&
+            (elapsed - _localPauseAtMs < PAUSE_PROGRESS_SUPPRESS_MS || posMs <= _positionMs.value + 500L)
+        ) {
+            return
+        }
+        _localPauseAtMs = 0L
         _positionMs.value = posMs
         _durationMs.value = durMs
         _progressBaseMs = posMs
-        _progressBaseTime = SystemClock.elapsedRealtime()
+        _progressBaseTime = elapsed
         _playing.value = true
         _updatePlaybackState()
         _refreshDacpPlayer()
@@ -932,10 +1054,12 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         _playing.value = playing
         _refreshDacpPlayer()
         if (playing) {
+            _localPauseAtMs = 0L
             // resume extrapolation from current position
             _progressBaseMs = _positionMs.value
             _progressBaseTime = SystemClock.elapsedRealtime()
         } else {
+            _localPauseAtMs = SystemClock.elapsedRealtime()
             // freeze position
             _positionMs.value = currentPositionMs()
             _progressBaseTime = 0
@@ -1008,6 +1132,71 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         _updateMediaNotification()
     }
 
+    private fun _updateWebServer(enabled: Boolean, port: Int) {
+        webServer?.stop()
+        webServer = null
+        if (!enabled) return
+        val server = WebControlServer(
+            port = port,
+            callbacks = object : WebControlServer.Callbacks {
+                override fun getStatusJson(): String {
+                    val info = collectDebugInfo()
+                    val track = _trackInfo.value
+                    val title = WebControlServer.jsonEscape(track.title)
+                    val artist = WebControlServer.jsonEscape(track.artist)
+                    val album = WebControlServer.jsonEscape(track.album)
+                    val state = WebControlServer.jsonEscape(_serverState.value.name)
+                    val codec = WebControlServer.jsonEscape(info.audioCodec)
+                    val dsp = WebControlServer.jsonEscape(info.audioDspSummary)
+                    val name = WebControlServer.jsonEscape(prefs[Prefs.SERVER_NAME])
+                    return """{"serverName":"$name","state":"$state","connections":${info.connections},"audioCodec":"$codec","sampleRate":${info.audioSampleRate},"dsp":"$dsp","playing":${_playing.value},"track":{"title":"$title","artist":"$artist","album":"$album"},"serverVolume":${info.serverVolume},"clientVolume":${info.clientVolume}}"""
+                }
+
+                override fun getLogsText(): String =
+                    synchronized(logLock) { recentLogs.joinToString("\n") }
+
+                override fun getPref(key: String): String? {
+                    val pref = Prefs.all[key] ?: return null
+                    return prefs[pref].toString()
+                }
+
+                override fun setPref(key: String, value: String): Boolean {
+                    val pref = Prefs.all[key] ?: return false
+                    return when (pref) {
+                        is io.github.jqssun.airplay.BoolPref -> pref.parse(value)?.let { pref.write(prefs, it) } ?: false
+                        is io.github.jqssun.airplay.IntPref -> pref.parse(value)?.let { pref.write(prefs, it) } ?: false
+                        is io.github.jqssun.airplay.StrPref -> pref.write(prefs, value)
+                    }
+                }
+
+                override fun playbackAction(action: String): Boolean {
+                    _mainHandler.post {
+                        when (action) {
+                            "play_pause" -> {
+                                if (_videoPlaybackActive.value) {
+                                    airPlayVideoPlayer.setPlaying(!_videoPlaybackInfo.value.playing)
+                                } else {
+                                    val next = !_playing.value
+                                    _setPlaying(next)
+                                    if (next) dacpController?.play() else dacpController?.pause()
+                                }
+                            }
+                            "next" -> dacpController?.nextItem()
+                            "prev" -> dacpController?.prevItem()
+                        }
+                    }
+                    return action in setOf("play_pause", "next", "prev")
+                }
+            },
+        )
+        if (server.start()) {
+            webServer = server
+            log("Web UI started on port $port")
+        } else {
+            log("Web UI failed to bind port $port")
+        }
+    }
+
     fun collectDebugInfo() = DebugInfo(
         videoCodec = videoRenderer.codecName,
         videoRes = _videoResolution.value,
@@ -1021,6 +1210,8 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         clientVolume = (100 * clientVolume()).roundToInt(),
         audio = audioRenderer.audioDebug(),
         connections = _connectionCount.value,
+        audioSampleRate = audioRenderer.sampleRate(),
+        audioDspSummary = audioRenderer.dspSummary(),
     )
 
     // helpers
@@ -1142,10 +1333,11 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         return builder.build()
     }
 
-    private fun launchMainActivity() {
+    private fun launchMainActivity(wake: Boolean = false) {
         Handler(Looper.getMainLooper()).post {
             val launchIntent = Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            if (wake) launchIntent.putExtra(EXTRA_WAKE, true)
             try {
                 startActivity(launchIntent)
             } catch (e: Exception) {
@@ -1187,12 +1379,14 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         const val ACTION_NEXT = "io.github.jqssun.airplay.NEXT"
         const val ACTION_PREV = "io.github.jqssun.airplay.PREV"
         const val ACTION_START_SERVER = "io.github.jqssun.airplay.START_SERVER"
+        const val EXTRA_WAKE = "io.github.jqssun.airplay.EXTRA_WAKE"
         // shared with dpad/double-tap seeks
         const val VIDEO_SEEK_STEP_MS = 10_000L
         const val VIDEO_POLL_PENDING_TIMEOUT_MS = 3_000L
 
         private const val AUDIO_CONFIG_DEBOUNCE_MS = 500L
         private const val SERVER_RESTART_DEBOUNCE_MS = 500L
+        private const val PAUSE_PROGRESS_SUPPRESS_MS = 2_000L
 
         // airplay volume is linear in dB along sender slider
         private fun _dbToFrac(db: Float) = if (db <= -144f) 0f else ((db + 30f) / 30f).coerceIn(0f, 1f)

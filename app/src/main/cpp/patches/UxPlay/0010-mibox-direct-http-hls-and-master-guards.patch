@@ -1,0 +1,35 @@
+Subject: [PATCH] Guard adjust_master_playlist and match /master.m3u8 query strings
+
+Fixes #79:
+- lib/airplay_video.c (adjust_master_playlist): When uri_prefix is absent
+  (last == NULL, counter == 0), copy fcup_response_datalen bytes from
+  fcup_response_data into new_master and set byte_count so new_master is
+  initialized and assert(byte_count == new_len) holds. Preserves the
+  FCUP/YouTube rewrite loop when uri_prefix is present.
+- lib/http_handlers.h (http_handler_hls): Match both exact /master.m3u8
+  and /master.m3u8?... query strings.
+
+diff --git a/lib/airplay_video.c b/lib/airplay_video.c
+--- a/lib/airplay_video.c
++++ b/lib/airplay_video.c
+@@ -853,6 +853,10 @@ adjust_master_playlist (char *fcup_response_data, int fcup_response_datalen,
+     char *new = new_master;
+     char *last = strstr(first, uri_prefix);
+     counter  = 0;
++    if (last == NULL) {
++        memcpy(new_master, fcup_response_data, fcup_response_datalen);
++        byte_count = fcup_response_datalen;
++    }
+     while (last != NULL) {
+         counter++;
+         len = last - first;
+diff --git a/lib/http_handlers.h b/lib/http_handlers.h
+--- a/lib/http_handlers.h
++++ b/lib/http_handlers.h
+@@ -1035,5 +1035,5 @@ http_handler_hls(raop_conn_t *conn, http_request_t *request, http_response_t *re
+     airplay_video_t *airplay_video = (airplay_video_t *) hls_get_current_video(raop);
+     assert(airplay_video);
+-    if (!strcmp(url, "/master.m3u8")){
++    if (!strcmp(url, "/master.m3u8") || !strncmp(url, "/master.m3u8?", strlen("/master.m3u8?"))){
+         char * master_playlist  = get_master_playlist(airplay_video);
+         if (master_playlist) {

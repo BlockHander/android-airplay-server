@@ -14,6 +14,7 @@
 
 #include "audio_engine.h"
 #include "audio_decoder.h"
+#include "audio_dsp.h"
 #include "audio_output.h"
 #include "log_sink.h"
 #include "timeline_buffer.h"
@@ -49,7 +50,8 @@ struct CodecFormat {
 
 struct AudioEngine {
     AudioEngine(std::shared_ptr<LogSink> log, int sampleRate, int channels)
-        : mLog(std::move(log)), mSampleRate(sampleRate), mChannels(channels) {
+        : mSampleRate(sampleRate), mSampleRateAtomic(sampleRate), mChannels(channels),
+          mDsp(std::make_shared<AudioDsp>(sampleRate, channels)), mLog(std::move(log)) {
         mQueued[ctIndex(CT_ALAC)].store(CodecFormat{352}, std::memory_order_relaxed);
         mQueued[ctIndex(CT_AAC_LC)].store(CodecFormat{1024}, std::memory_order_relaxed);
         mQueued[ctIndex(CT_AAC_ELD)].store(CodecFormat{480}, std::memory_order_relaxed);
@@ -75,6 +77,7 @@ struct AudioEngine {
         mRunning = true;
         if (mOutput && !mOutputActive) {
             mTimeline->flushAndReprime();
+            if (mDsp) mDsp->reset();
             mOutputActive = mOutput->start();
         }
         return mOutputActive;
@@ -102,10 +105,50 @@ struct AudioEngine {
         if (mOutput) mOutput->setClientGain(g);
     }
 
+    void configureDsp(const DspConfig &cfg) {
+        if (mDsp) mDsp->setConfig(cfg);
+    }
+
     void onFormat(int ct, int spf) {
         const int i = ctIndex(ct);
         if (i < 0 || spf <= 0) return;
         mQueued[i].store(CodecFormat{spf}, std::memory_order_release);
+        const char *codec = (ct == CT_ALAC) ? "ALAC"
+                          : (ct == CT_AAC_LC) ? "AAC-LC"
+                          : (ct == CT_AAC_ELD) ? "AAC-ELD" : "UNKNOWN";
+        if (mLog) {
+            mLog->info("NOW PLAYING | %s | %d Hz | %d ch | spf=%d",
+                       codec, getSampleRate(), mChannels, spf);
+        }
+    }
+
+    int getSampleRate() const {
+        return mSampleRateAtomic.load(std::memory_order_acquire);
+    }
+
+    float getLoudnessCorrectionDb() const {
+        return mDsp ? mDsp->loudnessCorrectionDb() : 0.0f;
+    }
+
+    bool setSampleRate(int sampleRate) {
+        if (sampleRate != 44100 && sampleRate != 48000) return false;
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> lk(mRebuildLock);
+            if (mSampleRate == sampleRate) return true;
+            mSampleRate = sampleRate;
+            mSampleRateAtomic.store(sampleRate, std::memory_order_release);
+            changed = true;
+            if (mDsp) mDsp->setSampleRate(sampleRate);
+            if (mApplied) {
+                // Always defer rebuild to decode() so mDecoder is released before mTimeline is replaced.
+                mRateRebuildPending.store(true, std::memory_order_release);
+            }
+        }
+        if (changed && mLog) {
+            mLog->info("NOW PLAYING | rate=%d Hz", sampleRate);
+        }
+        return true;
     }
 
     bool copyDebug(void *dst, size_t dstLen) {
@@ -130,6 +173,7 @@ struct AudioEngine {
         if (mPending.load(std::memory_order_relaxed)) {
             if (AudioConfig *raw = mPending.exchange(nullptr, std::memory_order_acquire)) {
                 std::unique_ptr<AudioConfig> c(raw);
+                mRateRebuildPending.store(false, std::memory_order_release);
                 mDecoder = {};
                 std::lock_guard<std::mutex> lk(mRebuildLock);
                 if (mOutputActive) mOutput->stop();
@@ -137,16 +181,25 @@ struct AudioEngine {
                 initInternals(*c);
                 mOutputActive = mRunning ? mOutput->start() : false;
             }
+        } else if (mRateRebuildPending.exchange(false, std::memory_order_acquire)) {
+            mDecoder = {};
+            std::lock_guard<std::mutex> lk(mRebuildLock);
+            if (mOutputActive && mOutput) mOutput->stop();
+            mOutput.reset();
+            if (mApplied) initInternals(*mApplied);
+            mOutputActive = (mRunning && mOutput) ? mOutput->start() : false;
         }
 
+        const int activeRate = getSampleRate();
         const int ci = ctIndex(ct);
         const CodecFormat wantConfig = ci >= 0 ? mQueued[ci].load(std::memory_order_acquire) : CodecFormat{};
         // transient codec-service failure does not mute entire session
-        const bool changed = ct != mDecoder.ct || wantConfig != mDecoder.format;
+        const bool changed = ct != mDecoder.ct || wantConfig != mDecoder.format ||
+                             activeRate != mDecoder.sampleRate;
         if (changed || (!mDecoder.decoder && monoNs() >= mRetryAtNs)) {
             mDecoder = {}; // release old decoder first to free resources
-            mDecoder = {ct, wantConfig,
-                        makeDecoder(ct, wantConfig.spf, mSampleRate, mChannels, *mTimeline,
+            mDecoder = {ct, wantConfig, activeRate,
+                        makeDecoder(ct, wantConfig.spf, activeRate, mChannels, *mTimeline,
                                     mDecLatency, *mLog,
                                     ct == CT_ALAC ? mApplied->forceSwAlac : mApplied->forceSwAac,
                                     mApplied->realtimePriority, mApplied->lowLatency)};
@@ -173,13 +226,15 @@ private:
         mTimeline = std::make_shared<TimelineBuffer>(mSampleRate, mChannels,
                                                      cfg.staticCushionMs, cfg.percentilePct);
         mOutput = AudioOutput::create(mSampleRate, mChannels, cfg.oboeBufferFrames,
-                                      cfg.lowLatency, mTimeline, mLog);
+                                      cfg.lowLatency, mTimeline, mDsp, mLog);
         mOutput->setClientGain(mClientGain);  // carry current level across rebuild
         mApplied = std::make_unique<AudioConfig>(cfg);
     }
 
-    const int mSampleRate;
+    int mSampleRate;  // guarded by mRebuildLock
+    std::atomic<int> mSampleRateAtomic;
     const int mChannels;
+    std::shared_ptr<AudioDsp> mDsp;
     std::unique_ptr<AudioConfig> mApplied;
     std::shared_ptr<LogSink> mLog;
 
@@ -200,6 +255,7 @@ private:
     struct CreatedDecoder {
         int ct = -1;
         CodecFormat format;
+        int sampleRate = 0;
         std::unique_ptr<Decoder> decoder;
     };
     CreatedDecoder mDecoder;
@@ -212,6 +268,7 @@ private:
 
     // pending config change, applied on next decode()
     std::atomic<AudioConfig *> mPending{nullptr};
+    std::atomic<bool> mRateRebuildPending{false};
 
     AudioDebugData mDebug{};
     std::atomic<int32_t> mDecodeErrors{0};
@@ -244,8 +301,49 @@ void audio_engine_set_client_gain(AudioEngine *engine, float gain) {
     if (engine) engine->setClientGain(gain);
 }
 
+void audio_engine_configure_dsp(AudioEngine *engine, int channelMode,
+                                bool muteLeft, bool muteRight,
+                                bool invertLeft, bool invertRight,
+                                int delayLeftUs, int delayRightUs,
+                                bool loudnessEnabled, int loudnessRefDb,
+                                bool eqEnabled, int eqPreampDb, const char *eqBands,
+                                bool xoverEnabled, int xoverHz, int xoverSlopeDb,
+                                bool xoverTweeterRight) {
+    if (!engine) return;
+    DspConfig cfg;
+    cfg.channelMode = static_cast<uint8_t>(channelMode);
+    cfg.muteLeft = muteLeft;
+    cfg.muteRight = muteRight;
+    cfg.invertLeft = invertLeft;
+    cfg.invertRight = invertRight;
+    cfg.delayLeftUs = delayLeftUs;
+    cfg.delayRightUs = delayRightUs;
+    cfg.loudnessEnabled = loudnessEnabled;
+    cfg.loudnessRefDb = loudnessRefDb;
+    cfg.eqEnabled = eqEnabled;
+    cfg.eqPreampDb = eqPreampDb;
+    AudioDsp::parseEqBands(eqBands, cfg);
+    cfg.xoverEnabled = xoverEnabled;
+    cfg.xoverHz = xoverHz;
+    cfg.xoverSlopeDb = xoverSlopeDb;
+    cfg.xoverTweeterRight = xoverTweeterRight;
+    engine->configureDsp(cfg);
+}
+
 void audio_engine_on_format(AudioEngine *engine, int ct, int spf) {
     if (engine) engine->onFormat(ct, spf);
+}
+
+int audio_engine_get_sample_rate(AudioEngine *engine) {
+    return engine ? engine->getSampleRate() : 0;
+}
+
+float audio_engine_get_loudness_correction_db(AudioEngine *engine) {
+    return engine ? engine->getLoudnessCorrectionDb() : 0.0f;
+}
+
+bool audio_engine_set_sample_rate(AudioEngine *engine, int sampleRate) {
+    return engine && engine->setSampleRate(sampleRate);
 }
 
 bool audio_engine_start(AudioEngine *engine) {

@@ -28,7 +28,7 @@ class DacpController(ctx: Context) {
     val ready: Boolean get() = host.isNotEmpty() && activeRemote.isNotEmpty()
 
     fun update(dacpId: String, activeRemote: String) {
-        this.dacpId = dacpId
+        this.dacpId = if (dacpId.isEmpty()) "" else dacpId.padStart(16, '0')
         this.activeRemote = activeRemote
         _resolve()
     }

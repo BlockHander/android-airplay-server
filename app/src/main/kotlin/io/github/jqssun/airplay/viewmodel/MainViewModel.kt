@@ -57,6 +57,8 @@ data class DebugInfo(
     val droppedFrames: Long = 0,
     val framePacingJitterUs: Long = 0,
     val audioCodec: String = "",
+    val audioSampleRate: Int = 44100,
+    val audioDspSummary: String = "",
     val serverVolume: Int = 100,
     val clientVolume: Int = 100,
     val audio: AudioDebug? = null,

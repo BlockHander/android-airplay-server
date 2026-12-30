@@ -41,10 +41,12 @@ import android.content.Context
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -548,23 +550,61 @@ fun MainScreen(
         }
     }
 
-    // pin dialog
+    // forced-dark full-screen pin overlay (independent of app theme)
     if (pin != null) {
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissPin() },
-            title = { Text(stringResource(R.string.dialog_pin_title)) },
-            text = {
+        val dismissFocus = remember { FocusRequester() }
+        BackHandler { viewModel.dismissPin() }
+        LaunchedEffect(pin) {
+            runCatching { dismissFocus.requestFocus() }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF0A0A0A))
+                .pointerInput(Unit) { detectTapGestures { } }
+                .safeDrawingPadding()
+                .padding(32.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.dialog_pin_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color(0xFFE5E5E5),
+                    textAlign = TextAlign.Center
+                )
                 Text(
                     text = pin!!,
-                    style = MaterialTheme.typography.displayMedium,
+                    fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.fillMaxWidth(),
+                    fontSize = 64.sp,
+                    letterSpacing = 12.sp,
+                    color = Color.White,
+                    textAlign = TextAlign.Center
                 )
-            },
-            confirmButton = {
-                TextButton(onClick = { viewModel.dismissPin() }) { Text(stringResource(R.string.btn_ok)) }
+                Text(
+                    text = stringResource(R.string.dialog_pin_desc),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color(0xFFB3B3B3),
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { viewModel.dismissPin() },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    modifier = Modifier.dpadFocus().focusRequester(dismissFocus)
+                ) {
+                    Text(
+                        text = stringResource(R.string.btn_ok),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+                    )
+                }
             }
-        )
+        }
     }
 
 }
@@ -1100,6 +1140,12 @@ private fun debugOverlaySections(context: Context, info: DebugInfo): List<DebugS
 
     buildList {
         if (info.audioCodec.isNotEmpty()) add(context.getString(R.string.debug_audio, info.audioCodec, info.serverVolume, info.clientVolume))
+        if ((info.audioCodec.isNotEmpty() || info.audio != null) && info.audioSampleRate > 0) {
+            add("Rate: ${formatSampleRate(info.audioSampleRate)}")
+        }
+        if (info.audioDspSummary.isNotBlank()) {
+            add("DSP: ${info.audioDspSummary}")
+        }
         info.audio?.let { a ->
             add(context.getString(R.string.debug_audio_buffer, a.backlogMs, a.tunedCushionMs))
             add(context.getString(R.string.debug_audio_glitch, a.trims, a.drops, a.silences, a.underruns, a.xrun))
@@ -1108,6 +1154,11 @@ private fun debugOverlaySections(context: Context, info: DebugInfo): List<DebugS
     }.takeIf { it.isNotEmpty() }?.let { add(DebugSection(context.getString(R.string.debug_section_audio), it)) }
 
     add(DebugSection(context.getString(R.string.debug_section_network), listOf(context.getString(R.string.debug_clients, info.connections))))
+}
+
+private fun formatSampleRate(sampleRateHz: Int): String = when {
+    sampleRateHz % 1000 == 0 -> "${sampleRateHz / 1000} kHz"
+    else -> "%.1f kHz".format(java.util.Locale.US, sampleRateHz / 1000.0)
 }
 
 // "mean/max ms held=N", or "held=N" before first latency window lands

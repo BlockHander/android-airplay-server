@@ -30,6 +30,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.jqssun.airplay.Prefs
 import io.github.jqssun.airplay.R
 import io.github.jqssun.airplay.appSettingsIntent
+import io.github.jqssun.airplay.audio.EqConfig
+import io.github.jqssun.airplay.homekit.HomeKitPairingStore
 import io.github.jqssun.airplay.viewmodel.MainViewModel
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
@@ -40,6 +42,9 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val serverName by viewModel.pref(Prefs.SERVER_NAME).collectAsState()
     val h265 by viewModel.pref(Prefs.H265).collectAsState()
     val enforceSdr by viewModel.pref(Prefs.ENFORCE_SDR).collectAsState()
+    val directSurfaceRender by viewModel.pref(Prefs.DIRECT_SURFACE_RENDER).collectAsState()
+    val swapChroma by viewModel.pref(Prefs.SWAP_CHROMA).collectAsState()
+    val theme by viewModel.pref(Prefs.THEME).collectAsState()
     val alacEnabled by viewModel.pref(Prefs.ALAC_ENABLED).collectAsState()
     val aacEnabled by viewModel.pref(Prefs.AAC_ENABLED).collectAsState()
     val resolution by viewModel.pref(Prefs.RESOLUTION).collectAsState()
@@ -50,11 +55,18 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val advertiseMirroring by viewModel.pref(Prefs.ADVERTISE_MIRRORING).collectAsState()
     val advertiseAudio by viewModel.pref(Prefs.ADVERTISE_AUDIO).collectAsState()
     val launchOnConnect by viewModel.pref(Prefs.LAUNCH_ON_CONNECT).collectAsState()
+    val wakeOnConnect by viewModel.pref(Prefs.WAKE_ON_CONNECT).collectAsState()
+    val closeOnDisconnect by viewModel.pref(Prefs.CLOSE_ON_DISCONNECT).collectAsState()
+    val deviceType by viewModel.pref(Prefs.DEVICE_TYPE).collectAsState()
+    val airplayEngine by viewModel.pref(Prefs.AIRPLAY_ENGINE).collectAsState()
+    val homekitSetupPin by viewModel.pref(Prefs.HOMEKIT_SETUP_PIN).collectAsState()
     val maxFps by viewModel.pref(Prefs.MAX_FPS).collectAsState()
     val overscanned by viewModel.pref(Prefs.OVERSCANNED).collectAsState()
     val requirePin by viewModel.pref(Prefs.REQUIRE_PIN).collectAsState()
+    val alwaysAskPin by viewModel.pref(Prefs.ALWAYS_ASK_PIN).collectAsState()
     val allowNewConn by viewModel.pref(Prefs.ALLOW_NEW_CONN).collectAsState()
     val usbOnly by viewModel.pref(Prefs.USB_ONLY).collectAsState()
+    val ownMdns by viewModel.pref(Prefs.OWN_MDNS).collectAsState()
     val autoStart by viewModel.pref(Prefs.AUTO_START).collectAsState()
     val bootAutoStart by viewModel.pref(Prefs.BOOT_AUTO_START).collectAsState()
     val runInBackground by viewModel.pref(Prefs.RUN_IN_BACKGROUND).collectAsState()
@@ -63,6 +75,24 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val forceSwAlac by viewModel.pref(Prefs.FORCE_SW_ALAC).collectAsState()
     val forceSwAac by viewModel.pref(Prefs.FORCE_SW_AAC).collectAsState()
     val syncClientVolume by viewModel.pref(Prefs.SYNC_CLIENT_VOLUME).collectAsState()
+    val audioChannelMode by viewModel.pref(Prefs.AUDIO_CHANNEL_MODE).collectAsState()
+    val audioMuteLeft by viewModel.pref(Prefs.AUDIO_MUTE_LEFT).collectAsState()
+    val audioMuteRight by viewModel.pref(Prefs.AUDIO_MUTE_RIGHT).collectAsState()
+    val audioInvertLeft by viewModel.pref(Prefs.AUDIO_INVERT_LEFT).collectAsState()
+    val audioInvertRight by viewModel.pref(Prefs.AUDIO_INVERT_RIGHT).collectAsState()
+    val audioDelayLeftUs by viewModel.pref(Prefs.AUDIO_DELAY_LEFT_US).collectAsState()
+    val audioDelayRightUs by viewModel.pref(Prefs.AUDIO_DELAY_RIGHT_US).collectAsState()
+    val audioLoudnessEnabled by viewModel.pref(Prefs.AUDIO_LOUDNESS_ENABLED).collectAsState()
+    val audioLoudnessRefDb by viewModel.pref(Prefs.AUDIO_LOUDNESS_REF_DB).collectAsState()
+    val audioEqEnabled by viewModel.pref(Prefs.AUDIO_EQ_ENABLED).collectAsState()
+    val audioEqPreampDb by viewModel.pref(Prefs.AUDIO_EQ_PREAMP_DB).collectAsState()
+    val audioEqBands by viewModel.pref(Prefs.AUDIO_EQ_BANDS).collectAsState()
+    val audioXoverEnabled by viewModel.pref(Prefs.AUDIO_XOVER_ENABLED).collectAsState()
+    val audioXoverHz by viewModel.pref(Prefs.AUDIO_XOVER_HZ).collectAsState()
+    val audioXoverSlopeDb by viewModel.pref(Prefs.AUDIO_XOVER_SLOPE_DB).collectAsState()
+    val audioXoverTweeter by viewModel.pref(Prefs.AUDIO_XOVER_TWEETER).collectAsState()
+    val webUiEnabled by viewModel.pref(Prefs.WEB_UI_ENABLED).collectAsState()
+    val webUiPort by viewModel.pref(Prefs.WEB_UI_PORT).collectAsState()
     val debugEnabled by viewModel.pref(Prefs.DEBUG_ENABLED).collectAsState()
     val developerOptions by viewModel.pref(Prefs.DEVELOPER_OPTIONS).collectAsState()
     val keyAllowFrameDrop by viewModel.pref(Prefs.KEY_ALLOW_FRAME_DROP).collectAsState()
@@ -102,6 +132,61 @@ fun SettingsScreen(viewModel: MainViewModel) {
             range = Prefs.SERVER_PORT.range
         )
 
+        SettingSegmented(
+            title = stringResource(R.string.setting_device_type),
+            summary = stringResource(
+                if (deviceType == Prefs.SPEAKER) R.string.setting_device_type_speaker_desc
+                else R.string.setting_device_type_tv_desc
+            ),
+            value = deviceType,
+            options = listOf(
+                Prefs.TV to stringResource(R.string.chip_device_tv),
+                Prefs.SPEAKER to stringResource(R.string.chip_device_speaker),
+            ),
+            onValueChange = { viewModel.set(Prefs.DEVICE_TYPE, it) }
+        )
+
+        SettingSegmented(
+            title = stringResource(R.string.setting_airplay_engine),
+            summary = stringResource(
+                if (airplayEngine == Prefs.ENGINE_AP2_HOMEKIT) R.string.setting_airplay_engine_ap2_desc
+                else R.string.setting_airplay_engine_legacy_desc
+            ),
+            value = airplayEngine,
+            options = listOf(
+                Prefs.ENGINE_LEGACY_UXPLAY to stringResource(R.string.chip_engine_legacy),
+                Prefs.ENGINE_AP2_HOMEKIT to stringResource(R.string.chip_engine_ap2),
+            ),
+            onValueChange = { viewModel.set(Prefs.AIRPLAY_ENGINE, it) }
+        )
+
+        if (airplayEngine == Prefs.ENGINE_AP2_HOMEKIT) {
+            val resetCtx = LocalContext.current
+            var resetStatus by remember { mutableStateOf("") }
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.setting_homekit_setup_code)) },
+                supportingContent = { Text(HomeKitPairingStore.formatSetupCode(homekitSetupPin)) },
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.setting_homekit_reset)) },
+                supportingContent = {
+                    Text(
+                        if (resetStatus.isNotEmpty()) resetStatus
+                        else stringResource(R.string.setting_homekit_reset_desc)
+                    )
+                },
+                trailingContent = {
+                    TextButton(onClick = {
+                        val st = HomeKitPairingStore(resetCtx).reset()
+                        runCatching { io.github.jqssun.airplay.bridge.NativeBridge.nativeHomeKitClearControllers() }
+                        resetStatus = "Pairing reset (config #${st.configNumber})"
+                    }) {
+                        Text(stringResource(R.string.btn_reset))
+                    }
+                }
+            )
+        }
+
         SettingSwitch(
             title = stringResource(R.string.setting_boot_auto_start),
             description = stringResource(R.string.setting_boot_auto_start_desc),
@@ -130,10 +215,29 @@ fun SettingsScreen(viewModel: MainViewModel) {
         )
 
         SettingSwitch(
+            title = stringResource(R.string.setting_own_mdns),
+            description = stringResource(
+                if (usbOnly) R.string.setting_own_mdns_usb_desc
+                else R.string.setting_own_mdns_desc
+            ),
+            checked = ownMdns || usbOnly,
+            enabled = !usbOnly,
+            onCheckedChange = { viewModel.set(Prefs.OWN_MDNS, it) }
+        )
+
+        SettingSwitch(
             title = stringResource(R.string.setting_require_pin),
             description = stringResource(R.string.setting_require_pin_desc),
             checked = requirePin,
             onCheckedChange = { viewModel.set(Prefs.REQUIRE_PIN, it) }
+        )
+
+        SettingSwitch(
+            title = stringResource(R.string.setting_always_ask_pin),
+            description = stringResource(R.string.setting_always_ask_pin_desc),
+            checked = alwaysAskPin,
+            enabled = requirePin,
+            onCheckedChange = { viewModel.set(Prefs.ALWAYS_ASK_PIN, it) }
         )
 
         SettingSwitch(
@@ -178,7 +282,39 @@ fun SettingsScreen(viewModel: MainViewModel) {
             }
         )
 
+        SettingSwitch(
+            title = stringResource(R.string.setting_wake_on_connect),
+            description = stringResource(R.string.setting_wake_on_connect_desc),
+            checked = wakeOnConnect,
+            onCheckedChange = { viewModel.set(Prefs.WAKE_ON_CONNECT, it) }
+        )
+
+        SettingSwitch(
+            title = stringResource(R.string.setting_close_on_disconnect),
+            description = stringResource(R.string.setting_close_on_disconnect_desc),
+            checked = closeOnDisconnect,
+            onCheckedChange = { viewModel.set(Prefs.CLOSE_ON_DISCONNECT, it) }
+        )
+
         SectionHeader(stringResource(R.string.section_display))
+
+        SettingSegmented(
+            title = stringResource(R.string.setting_theme),
+            summary = stringResource(
+                when (theme) {
+                    Prefs.LIGHT -> R.string.setting_theme_light_desc
+                    Prefs.DARK -> R.string.setting_theme_dark_desc
+                    else -> R.string.setting_theme_system_desc
+                }
+            ),
+            value = theme,
+            options = listOf(
+                Prefs.AUTO to stringResource(R.string.chip_theme_system),
+                Prefs.LIGHT to stringResource(R.string.chip_theme_light),
+                Prefs.DARK to stringResource(R.string.chip_theme_dark),
+            ),
+            onValueChange = { viewModel.set(Prefs.THEME, it) }
+        )
 
         SettingSwitch(
             title = stringResource(R.string.setting_auto_fullscreen),
@@ -239,6 +375,171 @@ fun SettingsScreen(viewModel: MainViewModel) {
             checked = syncClientVolume,
             onCheckedChange = { viewModel.set(Prefs.SYNC_CLIENT_VOLUME, it) }
         )
+
+        SectionHeader(stringResource(R.string.section_audio_dsp))
+
+        SettingSegmented(
+            title = stringResource(R.string.setting_audio_channel_mode),
+            summary = stringResource(
+                when (audioChannelMode) {
+                    Prefs.CH_MONO -> R.string.setting_audio_channel_mono_desc
+                    Prefs.CH_LEFT -> R.string.setting_audio_channel_left_desc
+                    Prefs.CH_RIGHT -> R.string.setting_audio_channel_right_desc
+                    else -> R.string.setting_audio_channel_stereo_desc
+                }
+            ),
+            value = audioChannelMode,
+            options = listOf(
+                Prefs.CH_STEREO to stringResource(R.string.chip_ch_stereo),
+                Prefs.CH_MONO to stringResource(R.string.chip_ch_mono),
+                Prefs.CH_LEFT to stringResource(R.string.chip_ch_left),
+                Prefs.CH_RIGHT to stringResource(R.string.chip_ch_right),
+            ),
+            onValueChange = { viewModel.set(Prefs.AUDIO_CHANNEL_MODE, it) }
+        )
+
+        SettingSwitch(
+            title = stringResource(R.string.setting_audio_loudness),
+            description = stringResource(R.string.setting_audio_loudness_desc),
+            checked = audioLoudnessEnabled,
+            onCheckedChange = { viewModel.set(Prefs.AUDIO_LOUDNESS_ENABLED, it) }
+        )
+
+        if (audioLoudnessEnabled) {
+            var refVal by remember(audioLoudnessRefDb) { mutableFloatStateOf(audioLoudnessRefDb.toFloat()) }
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.setting_audio_loudness_ref)) },
+                supportingContent = {
+                    Slider(
+                        value = refVal,
+                        onValueChange = { refVal = it },
+                        onValueChangeFinished = { viewModel.set(Prefs.AUDIO_LOUDNESS_REF_DB, refVal.roundToInt()) },
+                        valueRange = 0f..20f,
+                        steps = 19,
+                        modifier = Modifier.dpadFocus().dpadAdjust(
+                            onLeft = { viewModel.set(Prefs.AUDIO_LOUDNESS_REF_DB, (audioLoudnessRefDb - 1).coerceIn(0, 20)) },
+                            onRight = { viewModel.set(Prefs.AUDIO_LOUDNESS_REF_DB, (audioLoudnessRefDb + 1).coerceIn(0, 20)) }
+                        )
+                    )
+                },
+                trailingContent = { Text(stringResource(R.string.loudness_ref_value, refVal.roundToInt())) }
+            )
+        }
+
+        SettingSwitch(
+            title = stringResource(R.string.setting_audio_eq),
+            description = stringResource(R.string.setting_audio_eq_desc),
+            checked = audioEqEnabled,
+            onCheckedChange = { viewModel.set(Prefs.AUDIO_EQ_ENABLED, it) }
+        )
+
+        if (audioEqEnabled) {
+            var preampVal by remember(audioEqPreampDb) { mutableFloatStateOf(audioEqPreampDb.toFloat()) }
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.setting_audio_eq_preamp)) },
+                supportingContent = {
+                    Slider(
+                        value = preampVal,
+                        onValueChange = { preampVal = it },
+                        onValueChangeFinished = { viewModel.set(Prefs.AUDIO_EQ_PREAMP_DB, preampVal.roundToInt()) },
+                        valueRange = -24f..0f,
+                        steps = 23,
+                        modifier = Modifier.dpadFocus().dpadAdjust(
+                            onLeft = { viewModel.set(Prefs.AUDIO_EQ_PREAMP_DB, (audioEqPreampDb - 1).coerceIn(-24, 0)) },
+                            onRight = { viewModel.set(Prefs.AUDIO_EQ_PREAMP_DB, (audioEqPreampDb + 1).coerceIn(-24, 0)) }
+                        )
+                    )
+                },
+                trailingContent = { Text(stringResource(R.string.eq_preamp_value, preampVal.roundToInt())) }
+            )
+
+            var showRewDialog by remember { mutableStateOf(false) }
+            var showEqEditor by remember { mutableStateOf(false) }
+            val allFilters = remember(audioEqBands) { EqConfig.parse(audioEqBands) }
+            val activeFilters = allFilters.count { it.enabled }
+            ListItem(
+                headlineContent = {
+                    Text(
+                        if (allFilters.isNotEmpty()) stringResource(R.string.setting_audio_eq_bands_summary, activeFilters)
+                        else stringResource(R.string.setting_audio_eq_bands_empty)
+                    )
+                },
+                trailingContent = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { showEqEditor = true }) {
+                            Text(stringResource(R.string.btn_edit_eq))
+                        }
+                        TextButton(onClick = { showRewDialog = true }) {
+                            Text(stringResource(R.string.btn_import_rew))
+                        }
+                        if (allFilters.isNotEmpty()) {
+                            TextButton(onClick = { viewModel.set(Prefs.AUDIO_EQ_BANDS, "") }) {
+                                Text(stringResource(R.string.btn_clear))
+                            }
+                        }
+                    }
+                }
+            )
+            if (showEqEditor) {
+                EqEditorDialog(
+                    initialBands = audioEqBands,
+                    onSave = {
+                        viewModel.set(Prefs.AUDIO_EQ_BANDS, it)
+                        showEqEditor = false
+                    },
+                    onDismiss = { showEqEditor = false },
+                )
+            }
+            if (showRewDialog) {
+                var rewText by remember { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { showRewDialog = false },
+                    title = { Text(stringResource(R.string.dialog_import_rew_title)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(R.string.dialog_import_rew_desc))
+                            OutlinedTextField(
+                                value = rewText,
+                                onValueChange = { rewText = it },
+                                minLines = 5,
+                                maxLines = 10,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val imported = EqConfig.parseRewText(rewText)
+                            if (imported.isNotEmpty()) {
+                                viewModel.set(Prefs.AUDIO_EQ_BANDS, EqConfig.serialize(imported))
+                            }
+                            showRewDialog = false
+                        }) { Text(stringResource(R.string.btn_ok)) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showRewDialog = false }) {
+                            Text(stringResource(android.R.string.cancel))
+                        }
+                    }
+                )
+            }
+        }
+
+        SettingSwitch(
+            title = stringResource(R.string.setting_web_ui),
+            description = stringResource(R.string.setting_web_ui_desc),
+            checked = webUiEnabled,
+            onCheckedChange = { viewModel.set(Prefs.WEB_UI_ENABLED, it) }
+        )
+
+        if (webUiEnabled) {
+            SettingTextField(
+                label = stringResource(R.string.setting_web_ui_port),
+                value = webUiPort.toString(),
+                onCommit = { viewModel.set(Prefs.WEB_UI_PORT, it.toInt()) },
+                range = Prefs.WEB_UI_PORT.range
+            )
+        }
 
         SectionHeader(stringResource(R.string.section_developer))
 
@@ -318,6 +619,20 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 description = stringResource(R.string.setting_enforce_sdr_desc),
                 checked = enforceSdr,
                 onCheckedChange = { viewModel.set(Prefs.ENFORCE_SDR, it) }
+            )
+
+            SettingSwitch(
+                title = stringResource(R.string.setting_swap_chroma),
+                description = stringResource(R.string.setting_swap_chroma_desc),
+                checked = swapChroma,
+                onCheckedChange = { viewModel.set(Prefs.SWAP_CHROMA, it) }
+            )
+
+            SettingSwitch(
+                title = stringResource(R.string.setting_direct_surface_render),
+                description = stringResource(R.string.setting_direct_surface_render_desc),
+                checked = directSurfaceRender,
+                onCheckedChange = { viewModel.set(Prefs.DIRECT_SURFACE_RENDER, it) }
             )
 
             SettingSwitch(
@@ -425,6 +740,99 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 range = Prefs.OBOE_BUFFER_FRAMES.range
             )
 
+
+            SettingSwitch(
+                title = stringResource(R.string.setting_audio_mute_left),
+                description = "",
+                checked = audioMuteLeft,
+                onCheckedChange = { viewModel.set(Prefs.AUDIO_MUTE_LEFT, it) }
+            )
+
+            SettingSwitch(
+                title = stringResource(R.string.setting_audio_mute_right),
+                description = "",
+                checked = audioMuteRight,
+                onCheckedChange = { viewModel.set(Prefs.AUDIO_MUTE_RIGHT, it) }
+            )
+
+            SettingSwitch(
+                title = stringResource(R.string.setting_audio_invert_left),
+                description = "",
+                checked = audioInvertLeft,
+                onCheckedChange = { viewModel.set(Prefs.AUDIO_INVERT_LEFT, it) }
+            )
+
+            SettingSwitch(
+                title = stringResource(R.string.setting_audio_invert_right),
+                description = "",
+                checked = audioInvertRight,
+                onCheckedChange = { viewModel.set(Prefs.AUDIO_INVERT_RIGHT, it) }
+            )
+
+            SettingTextField(
+                label = stringResource(R.string.setting_audio_delay_left),
+                value = audioDelayLeftUs.toString(),
+                onCommit = { viewModel.set(Prefs.AUDIO_DELAY_LEFT_US, it.toInt()) },
+                description = stringResource(R.string.setting_audio_delay_us_desc),
+                range = Prefs.AUDIO_DELAY_LEFT_US.range
+            )
+
+            SettingTextField(
+                label = stringResource(R.string.setting_audio_delay_right),
+                value = audioDelayRightUs.toString(),
+                onCommit = { viewModel.set(Prefs.AUDIO_DELAY_RIGHT_US, it.toInt()) },
+                description = stringResource(R.string.setting_audio_delay_us_desc),
+                range = Prefs.AUDIO_DELAY_RIGHT_US.range
+            )
+
+            SettingSwitch(
+                title = stringResource(R.string.setting_audio_xover),
+                description = stringResource(R.string.setting_audio_xover_desc),
+                checked = audioXoverEnabled,
+                onCheckedChange = { viewModel.set(Prefs.AUDIO_XOVER_ENABLED, it) }
+            )
+
+            if (audioXoverEnabled) {
+                var xoverVal by remember(audioXoverHz) { mutableFloatStateOf(audioXoverHz.toFloat()) }
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.setting_audio_xover_hz)) },
+                    supportingContent = {
+                        Slider(
+                            value = xoverVal,
+                            onValueChange = { xoverVal = it },
+                            onValueChangeFinished = { viewModel.set(Prefs.AUDIO_XOVER_HZ, xoverVal.roundToInt()) },
+                            valueRange = 800f..8000f,
+                            modifier = Modifier.dpadFocus().dpadAdjust(
+                                onLeft = { viewModel.set(Prefs.AUDIO_XOVER_HZ, (audioXoverHz - 100).coerceIn(800, 8000)) },
+                                onRight = { viewModel.set(Prefs.AUDIO_XOVER_HZ, (audioXoverHz + 100).coerceIn(800, 8000)) }
+                            )
+                        )
+                    },
+                    trailingContent = { Text(stringResource(R.string.xover_hz_value, xoverVal.roundToInt())) }
+                )
+
+                SettingSegmented(
+                    title = stringResource(R.string.setting_audio_xover_slope),
+                    summary = "${audioXoverSlopeDb} dB/oct Linkwitz-Riley",
+                    value = audioXoverSlopeDb,
+                    options = listOf(12 to "12 dB", 24 to "24 dB", 48 to "48 dB"),
+                    onValueChange = { viewModel.set(Prefs.AUDIO_XOVER_SLOPE_DB, it) }
+                )
+
+                SettingSegmented(
+                    title = stringResource(R.string.setting_audio_xover_tweeter),
+                    summary = stringResource(
+                        if (audioXoverTweeter == Prefs.CH_LEFT) R.string.chip_ch_left
+                        else R.string.chip_ch_right
+                    ),
+                    value = audioXoverTweeter,
+                    options = listOf(
+                        Prefs.CH_LEFT to stringResource(R.string.chip_ch_left),
+                        Prefs.CH_RIGHT to stringResource(R.string.chip_ch_right),
+                    ),
+                    onValueChange = { viewModel.set(Prefs.AUDIO_XOVER_TWEETER, it) }
+                )
+            }
 
             SettingSwitch(
                 title = stringResource(R.string.setting_debug_overlay),
@@ -725,14 +1133,32 @@ private fun SettingSwitch(
     title: String,
     description: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
     ListItem(
         modifier = Modifier
             .dpadFocus(RectangleShape)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
-        headlineContent = { Text(title) },
-        supportingContent = { Text(description) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = null) }
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            ),
+        headlineContent = {
+            Text(
+                text = title,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            )
+        },
+        supportingContent = {
+            Text(
+                text = description,
+                color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            )
+        },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) }
     )
 }

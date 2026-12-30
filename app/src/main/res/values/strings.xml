@@ -69,6 +69,7 @@
 
     <!-- Dialogs -->
     <string name="dialog_pin_title">AirPlay PIN</string>
+    <string name="dialog_pin_desc">Enter this code on your device to connect.</string>
     <string name="btn_ok">OK</string>
 
     <!-- Logs screen -->
@@ -81,11 +82,26 @@
     <string name="section_connection">Connection</string>
     <string name="section_display">Display</string>
     <string name="section_decode">Decode</string>
+    <string name="section_audio_dsp">Audio processing</string>
     <string name="section_developer">Developer</string>
 
     <!-- Settings: Server -->
     <string name="setting_server_name">Server name</string>
     <string name="setting_server_port">Server port</string>
+    <string name="setting_device_type">Device type</string>
+    <string name="setting_device_type_tv_desc">Advertise as an Apple TV receiver with video and audio. Restart required.</string>
+    <string name="setting_device_type_speaker_desc">Advertise as an audio-only AirPlay speaker. Restart required.</string>
+    <string name="chip_device_tv">TV</string>
+    <string name="chip_device_speaker">Speaker</string>
+    <string name="setting_airplay_engine">AirPlay engine</string>
+    <string name="setting_airplay_engine_legacy_desc">Legacy UxPlay receiver (stable, full mirroring and HLS support). Restart required.</string>
+    <string name="setting_airplay_engine_ap2_desc">AirPlay 2 / HomeKit mode (Beta). Initializes HomeKit pairing store; full HAP/PTP stack is in progress (see docs/ap2-homekit-plan.md). Restart required.</string>
+    <string name="chip_engine_legacy">Legacy (UxPlay)</string>
+    <string name="chip_engine_ap2">AP2 / HomeKit</string>
+    <string name="setting_homekit_setup_code">HomeKit setup code</string>
+    <string name="setting_homekit_reset">Reset HomeKit pairing</string>
+    <string name="setting_homekit_reset_desc">Forget stored HomeKit identity and controller pairings; keeps Wi-Fi and audio settings</string>
+    <string name="btn_reset">Reset</string>
     <string name="setting_auto_start">Start server automatically</string>
     <string name="setting_auto_start_desc">Start the AirPlay server when the app launches</string>
     <string name="setting_boot_auto_start">Start server at boot</string>
@@ -94,12 +110,24 @@
     <string name="setting_run_in_background_desc">Keep the server running after leaving the app</string>
 
     <!-- Settings: Connection -->
+    <string name="setting_own_mdns">Use built-in mDNS responder</string>
+    <string name="setting_own_mdns_desc">Bypass NsdManager (IPv4 only). Restart required.</string>
+    <string name="setting_own_mdns_usb_desc">Always enabled when USB only is active (IPv4 only).</string>
     <string name="setting_require_pin">Require PIN (Beta)</string>
     <string name="setting_require_pin_desc">Require 4-digit PIN for each new connection</string>
+    <string name="setting_always_ask_pin">Always ask PIN</string>
+    <string name="setting_always_ask_pin_desc">Require a new PIN on every connection instead of remembering paired senders. Restart required.</string>
     <string name="setting_allow_new_conn">Allow new connections</string>
     <string name="setting_allow_new_conn_desc">Drop current sender when a new one connects</string>
 
     <!-- Settings: Display -->
+    <string name="setting_theme">Theme</string>
+    <string name="setting_theme_system_desc">Follow system appearance</string>
+    <string name="setting_theme_light_desc">Always use light theme</string>
+    <string name="setting_theme_dark_desc">Always use dark theme</string>
+    <string name="chip_theme_system">System</string>
+    <string name="chip_theme_light">Light</string>
+    <string name="chip_theme_dark">Dark</string>
     <string name="setting_idle_preview">Idle screen preview</string>
     <string name="setting_idle_preview_desc">Show video surface while waiting for a connection</string>
     <string name="setting_auto_fullscreen">Enter fullscreen automatically</string>
@@ -119,6 +147,10 @@
     <string name="setting_launch_on_connect">Open this application on connect</string>
     <string name="setting_launch_on_connect_desc">Show the screen when a sender connects</string>
     <string name="setting_launch_on_connect_no_permission">Tap to grant Display over other apps permission</string>
+    <string name="setting_wake_on_connect">Wake screen on connect</string>
+    <string name="setting_wake_on_connect_desc">Turn the screen on and show over the lock screen when a sender connects</string>
+    <string name="setting_close_on_disconnect">Close on disconnect</string>
+    <string name="setting_close_on_disconnect_desc">Move the app to the background after the sender disconnects</string>
     <string name="setting_discovery">Discoverable over</string>
     <string name="setting_discovery_all_desc">Advertise on all usable interfaces. Uses NsdManager.</string>
     <string name="setting_discovery_usb_desc">Only advertise over USB tethering to enforce wired connection. Uses custom mDNS responder.</string>
@@ -143,12 +175,57 @@
     <string name="setting_h265_desc">Auto only uses H.265 decoders known to work</string>
     <string name="setting_enforce_sdr">MediaFormat.KEY_COLOR_TRANSFER</string>
     <string name="setting_enforce_sdr_desc">Tag video as limited SDR; disable to allow HDR sources to pass through</string>
+    <string name="setting_swap_chroma">Swap chroma channels (Cb/Cr)</string>
+    <string name="setting_swap_chroma_desc">Swap U and V color planes to fix mirroring color tint on devices such as Fire TV</string>
+    <string name="setting_direct_surface_render">Direct surface rendering</string>
+    <string name="setting_direct_surface_render_desc">Render decoded video directly to the surface to work around black mirroring screens. Restart required.</string>
     <string name="setting_sw_alac">Force software ALAC decoder</string>
     <string name="setting_sw_alac_desc">Always use software ALAC decoder instead of system decoder, may affect latency</string>
     <string name="setting_sw_aac">Force software AAC decoder</string>
     <string name="setting_sw_aac_desc">Always use software AAC decoder instead of system decoder, may affect latency</string>
     <string name="setting_sync_client_volume">Sync sender volume</string>
     <string name="setting_sync_client_volume_desc">Use sender volume for receiver volume automatically</string>
+
+    <!-- Settings: Audio processing (DSP) -->
+    <string name="setting_audio_channel_mode">Channel mode</string>
+    <string name="setting_audio_channel_stereo_desc">Play left and right channels normally</string>
+    <string name="setting_audio_channel_mono_desc">Mix (L+R)/2 to both outputs</string>
+    <string name="setting_audio_channel_left_desc">Send left channel to both outputs</string>
+    <string name="setting_audio_channel_right_desc">Send right channel to both outputs</string>
+    <string name="chip_ch_stereo">Stereo</string>
+    <string name="chip_ch_mono">Mono</string>
+    <string name="chip_ch_left">Left</string>
+    <string name="chip_ch_right">Right</string>
+    <string name="setting_audio_loudness">ISO 226 loudness</string>
+    <string name="setting_audio_loudness_desc">Compensate bass and treble at low volume levels</string>
+    <string name="setting_audio_loudness_ref">Loudness reference offset</string>
+    <string name="loudness_ref_value">-%1$d dB</string>
+    <string name="setting_audio_eq">Parametric EQ</string>
+    <string name="setting_audio_eq_desc">Up to 24 biquad bands applied in real time</string>
+    <string name="setting_audio_eq_preamp">EQ preamp</string>
+    <string name="eq_preamp_value">%1$d dB</string>
+    <string name="setting_audio_eq_bands_summary">%1$d active filter(s)</string>
+    <string name="setting_audio_eq_bands_empty">No filters loaded</string>
+    <string name="btn_edit_eq">Edit bands</string>
+    <string name="btn_import_rew">Import REW</string>
+    <string name="setting_web_ui">Embedded web UI</string>
+    <string name="setting_web_ui_desc">Serve playback, EQ, crossover, and logs over HTTP on the local network</string>
+    <string name="setting_web_ui_port">Web UI port</string>
+    <string name="dialog_import_rew_title">Import REW filters</string>
+    <string name="dialog_import_rew_desc">Paste Generic EQ filter text exported from Room EQ Wizard.</string>
+    <string name="setting_audio_mute_left">Mute left channel</string>
+    <string name="setting_audio_mute_right">Mute right channel</string>
+    <string name="setting_audio_invert_left">Invert left polarity</string>
+    <string name="setting_audio_invert_right">Invert right polarity</string>
+    <string name="setting_audio_delay_left">Left delay (µs)</string>
+    <string name="setting_audio_delay_right">Right delay (µs)</string>
+    <string name="setting_audio_delay_us_desc">Speaker time alignment (0–2000 µs; 1000 µs ≈ 34 cm)</string>
+    <string name="setting_audio_xover">Bi-amp crossover</string>
+    <string name="setting_audio_xover_desc">Linkwitz-Riley active 2-way crossover between L and R outputs</string>
+    <string name="setting_audio_xover_hz">Crossover frequency (Hz)</string>
+    <string name="xover_hz_value">%1$d Hz</string>
+    <string name="setting_audio_xover_slope">Crossover slope</string>
+    <string name="setting_audio_xover_tweeter">Tweeter output</string>
 
     <!-- Settings: Developer -->
     <string name="setting_developer_options">Developer options</string>

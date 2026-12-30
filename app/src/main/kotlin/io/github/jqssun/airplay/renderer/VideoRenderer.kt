@@ -34,11 +34,18 @@ class VideoRenderer(ctx: Context) {
     var enforceSdr = true
     var keyAllowFrameDrop = true
     var scheduledOutputBufferRelease = true
+    @Volatile var directSurfaceRender: Boolean = false
+    var swapChroma: Boolean
+        get() = pipeline.swapChroma
+        set(value) { pipeline.swapChroma = value }
     var benchmarkLog = false
     var benchmarkLogCallback: ((String) -> Unit)? = null
     private var _framesThisSec = 0
     private var _bytesThisSec = 0L
     private var _lastStatReset = 0L
+    private var _lastIngressMs = 0L
+    private var _maxIngressGapMs = 0L
+    private var _firstFrameAnchorLogged = false
     private val _frameIntervalsNs = LongArray(120)
     private var _frameIntervalIdx = 0
     private var _frameIntervalCount = 0
@@ -51,20 +58,29 @@ class VideoRenderer(ctx: Context) {
         if (w == videoWidth && h == videoHeight) return@synchronized
         videoWidth = w
         videoHeight = h
-        pipeline.setVideoSize(w, h)
+        if (!directSurfaceRender) pipeline.setVideoSize(w, h)
         stopCodec()
     }
 
     // doesn't restart codec; decoder renders into pipeline's own persistent surface
     fun setSurface(surface: Surface) = synchronized(lock) {
+        val changed = displaySurface !== surface
         displaySurface = surface
-        pipeline.setDisplaySurface(surface)
+        if (directSurfaceRender) {
+            if (changed) stopCodec()
+        } else {
+            pipeline.setDisplaySurface(surface)
+        }
     }
 
     fun clearSurface(surface: Surface) = synchronized(lock) {
         if (displaySurface !== surface) return@synchronized
         displaySurface = null
-        pipeline.setDisplaySurface(null)
+        if (directSurfaceRender) {
+            stopCodec()
+        } else {
+            pipeline.setDisplaySurface(null)
+        }
     }
 
     fun selectDecoders(w: Int, h: Int, fps: Int, h265: Boolean?): Boolean = synchronized(lock) {
@@ -93,10 +109,17 @@ class VideoRenderer(ctx: Context) {
         fps = 0; bitrateBps = 0; frameCount = 0; codecName = ""
         droppedFrames = 0; framePacingJitterUs = 0
         _framesThisSec = 0; _bytesThisSec = 0
+        _lastIngressMs = 0L; _maxIngressGapMs = 0L
+        _firstFrameAnchorLogged = false
     }
 
     private fun _updateStats(size: Int) {
         val now = System.currentTimeMillis()
+        if (_lastIngressMs > 0L) {
+            val gap = now - _lastIngressMs
+            if (gap > _maxIngressGapMs) _maxIngressGapMs = gap
+        }
+        _lastIngressMs = now
         if (now - _lastStatReset >= 1000) {
             fps = _framesThisSec
             bitrateBps = _bytesThisSec * 8
@@ -105,6 +128,7 @@ class VideoRenderer(ctx: Context) {
             _bytesThisSec = 0
             _lastStatReset = now
             if (benchmarkLog) _emitBenchmarkLine()
+            _maxIngressGapMs = 0L
         }
         _framesThisSec++
         _bytesThisSec += size
@@ -114,7 +138,7 @@ class VideoRenderer(ctx: Context) {
     private fun _emitBenchmarkLine() {
         val msg = "fps=$fps bitrate=${bitrateBps / 1000}kbps " +
             "jitter=${framePacingJitterUs}us frames=$frameCount " +
-            "dropped=$droppedFrames codec=$codecName " +
+            "dropped=$droppedFrames maxIngressGapMs=$_maxIngressGapMs codec=$codecName " +
             "res=${videoWidth}x${videoHeight}"
         Log.i(BENCH_TAG, msg)
         benchmarkLogCallback?.invoke(msg)
@@ -155,7 +179,14 @@ class VideoRenderer(ctx: Context) {
                 val buf = c.getInputBuffer(idx) ?: return
                 buf.clear()
                 buf.put(data)
-                c.queueInputBuffer(idx, 0, data.size, ntpTimeNs / 1000, 0)
+                val ptsUs = ntpTimeNs / 1000
+                c.queueInputBuffer(idx, 0, data.size, ptsUs, 0)
+                if (benchmarkLog && !_firstFrameAnchorLogged) {
+                    _firstFrameAnchorLogged = true
+                    val msg = "firstFrameAnchor ptsUs=$ptsUs wallNs=${System.nanoTime()}"
+                    Log.i(BENCH_TAG, msg)
+                    benchmarkLogCallback?.invoke(msg)
+                }
                 firstFrameQueued = true
                 return
             }
@@ -186,9 +217,13 @@ class VideoRenderer(ctx: Context) {
     }
 
     private fun startCodec(h265: Boolean) {
-        pipeline.start()
-        pipeline.setVideoSize(videoWidth, videoHeight)
-        val s = pipeline.inputSurface ?: return
+        val s = if (directSurfaceRender) {
+            displaySurface?.takeIf { it.isValid } ?: return
+        } else {
+            pipeline.start()
+            pipeline.setVideoSize(videoWidth, videoHeight)
+            pipeline.inputSurface ?: return
+        }
         currentH265 = h265
         val mime = if (h265) DecoderSelector.HEVC else DecoderSelector.AVC
         val info = (if (h265) hevcDecoder else avcDecoder) ?: error("no decoder selected for $mime")
